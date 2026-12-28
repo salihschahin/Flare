@@ -1,0 +1,247 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+:root {
+  --bg-base: #0b0d10;
+  --bg-surface: #13171d;
+  --bg-elevated: #1a2029;
+  --border-subtle: #1d232c;
+  --border-strong: #2d3542;
+  --accent-gold: #d2af78;
+  --accent-gold-hover: #e4c591;
+  --text-primary: #e6e2d6;
+  --text-secondary: #9aa2b1;
+  --text-muted: #656e7d;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  overflow: hidden;
+}
+
+.font-mono-num {
+  font-family: 'Cascadia Mono', 'Consolas', 'SFMono-Regular', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Frameless Electron window drag regions */
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Game-client tactical surface utilities */
+.tactical-bg {
+  background-color: #0a0c10;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(210, 175, 120, 0.065), transparent 60%),
+    radial-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+}
+
+.tactical-card {
+  background: linear-gradient(180deg, rgba(22, 27, 35, 0.96) 0%, rgba(16, 20, 26, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 6px 20px rgba(0, 0, 0, 0.25);
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.tactical-card-interactive:hover {
+  border-color: rgba(210, 175, 120, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px rgba(210, 175, 120, 0.12), 0 10px 26px rgba(0, 0, 0, 0.38);
+}
+
+.gold-glow {
+  box-shadow: 0 0 14px rgba(210, 175, 120, 0.28);
+}
+
+.emerald-glow {
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+}
+
+/* Custom tactical scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0e1116;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #272e3a;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4456;
+}
+
+/* Critical: prevent Tailwind v4 Preflight from breaking Leaflet tiles & SVG overlays */
+.leaflet-container {
+  background: #090c10 !important;
+  font-family: 'Segoe UI', system-ui, sans-serif !important;
+}
+
+.leaflet-container img,
+.leaflet-container svg {
+  max-width: none !important;
+  max-height: none !important;
+}
+
+.leaflet-overlay-pane svg.tarkov-svg-map {
+  width: 100%;
+  height: 100%;
+}
+
+.tarkov-svg-map .hidden-layer {
+  display: none !important;
+}
+
+.tarkov-svg-map .active-floor-layer {
+  display: inline !important;
+}
+
+.leaflet-popup-content-wrapper {
+  background: #13171d !important;
+  color: #e6e2d6 !important;
+  border: 1px solid #2d3542 !important;
+  border-radius: 6px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7) !important;
+}
+
+.leaflet-popup-tip {
+  background: #13171d !important;
+  border: 1px solid #2d3542 !important;
+}
+
+.leaflet-popup-close-button {
+  color: #9aa2b1 !important;
+}
+
+.leaflet-popup-close-button:hover {
+  color: #d2af78 !important;
+}
+
+.leaflet-tooltip {
+  background: rgba(16, 20, 27, 0.96) !important;
+  border: 1px solid #2d3542 !important;
+  color: #f0ece0 !important;
+  border-radius: 6px !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.75) !important;
+  padding: 5px 8px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+.leaflet-tooltip-top::before {
+  border-top-color: #2d3542 !important;
+}
+
+.leaflet-tooltip-bottom::before {
+  border-bottom-color: #2d3542 !important;
+}
+
+.leaflet-tooltip-left::before {
+  border-left-color: #2d3542 !important;
+}
+
+.leaflet-tooltip-right::before {
+  border-right-color: #2d3542 !important;
+}
+
+.leaflet-control-zoom a {
+  background-color: #13171d !important;
+  color: #e6e2d6 !important;
+  border-color: #2d3542 !important;
+}
+
+.leaflet-control-zoom a:hover {
+  background-color: #1f2631 !important;
+  color: #d2af78 !important;
+}
+
+.tarkov-map-label {
+  pointer-events: none;
+  color: rgba(230, 226, 214, 0.78);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 2px rgba(0, 0, 0, 0.95);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.tarkov-pill-marker {
+  width: max-content !important;
+  height: max-content !important;
+  background: transparent !important;
+  border: none !important;
+  overflow: visible !important;
+}
+
+/* Blurred base map context when inspecting an upper or underground floor */
+.tarkov-base-dimmed {
+  filter: blur(3.5px) brightness(0.42) saturate(0.75) !important;
+  transition: filter 220ms ease;
+}
+
+.tarkov-svg-map .base-layer {
+  transition: filter 220ms ease, opacity 220ms ease;
+}
+
+.tarkov-svg-map.tarkov-svg-floor-active .base-layer {
+  filter: blur(2.5px) brightness(0.45) saturate(0.75);
+  opacity: 0.78;
+}
+
+/* Softly dim & blur icons from other floors so the selected floor stands out cleanly */
+.tarkov-marker-off-floor {
+  opacity: 0.25 !important;
+  filter: blur(1.3px) saturate(0.45);
+  transition: opacity 160ms ease, filter 160ms ease;
+}
+
+.tarkov-marker-off-floor:hover {
+  opacity: 0.85 !important;
+  filter: blur(0px) saturate(1);
+}
+
+@keyframes pinPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(210, 175, 120, 0.75);
+  }
+  70% {
+    box-shadow: 0 0 0 18px rgba(210, 175, 120, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(210, 175, 120, 0);
+  }
+}
+
+.player-pin-pulse {
+  animation: pinPulse 1.8s infinite;
+}
+
+@keyframes tarkovRouteFlow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.tarkov-route-line {
+  animation: tarkovRouteFlow 1.2s linear infinite;
+}

@@ -1,0 +1,446 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { app, dialog, type BrowserWindow } from 'electron';
+import type { LiveGameState, LiveTaskLogEvent, LogWatcherStatus } from '../src/types/tarkov';
+import {
+  createInitialLiveGameState,
+  parseApplicationLogChunk,
+  parseNotificationsLogChunk,
+  parseOutputLogChunk,
+  reduceLiveGameState,
+} from '../src/utils/eftLogParser';
+
+const REGISTRY_KEYS = [
+  'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EscapeFromTarkov',
+  'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EscapeFromTarkov',
+  'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 3932890',
+  'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 3932890',
+];
+
+const COMMON_INSTALL_DIRS = [
+  'D:\\SteamLibrary\\steamapps\\common\\Escape from Tarkov',
+  'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Escape from Tarkov',
+  'C:\\Battlestate Games\\EFT',
+  'D:\\Battlestate Games\\EFT',
+  'E:\\SteamLibrary\\steamapps\\common\\Escape from Tarkov',
+];
+
+function execFileAsync(cmd: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { windowsHide: true, timeout: 4000 }, (err, stdout) => {
+      if (err) {
+        resolve('');
+        return;
+      }
+      resolve(String(stdout ?? ''));
+    });
+  });
+}
+
+async function queryInstallLocation(regKey: string): Promise<string | null> {
+  const out = await execFileAsync('reg', ['query', regKey, '/v', 'InstallLocation']);
+  if (!out) return null;
+  const m = /InstallLocation\s+REG_SZ\s+(.+)/i.exec(out);
+  return m ? m[1].trim() : null;
+}
+
+export async function detectDefaultEftLogsDir(): Promise<string | null> {
+  if (process.platform !== 'win32') return null;
+
+  const candidates: string[] = [];
+  for (const key of REGISTRY_KEYS) {
+    const loc = await queryInstallLocation(key);
+    if (loc) candidates.push(loc);
+  }
+  candidates.push(...COMMON_INSTALL_DIRS);
+
+  const seen = new Set<string>();
+  for (const base of candidates) {
+    const normalized = path.normalize(base);
+    if (seen.has(normalized.toLowerCase())) continue;
+    seen.add(normalized.toLowerCase());
+
+    // Steam EFT stores logs in build\Logs; BSG Launcher stores logs in Logs
+    for (const sub of [path.join(normalized, 'build', 'Logs'), path.join(normalized, 'Logs')]) {
+      if (fs.existsSync(sub)) return sub;
+    }
+  }
+
+  return null;
+}
+
+async function checkEftProcessRunning(): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  const out = await execFileAsync('tasklist', ['/FI', 'IMAGENAME eq EscapeFromTarkov.exe', '/NH']);
+  return out.toLowerCase().includes('escapefromtarkov.exe');
+}
+
+async function readNewBytes(filePath: string, fromOffset: number): Promise<{ text: string; nextOffset: number }> {
+  try {
+    const stat = await fsp.stat(filePath);
+    if (!stat.isFile()) return { text: '', nextOffset: fromOffset };
+    if (stat.size < fromOffset) {
+      // File rotated or truncated
+      fromOffset = 0;
+    }
+    if (stat.size === fromOffset) return { text: '', nextOffset: fromOffset };
+
+    const length = stat.size - fromOffset;
+    const handle = await fsp.open(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buf, 0, length, fromOffset);
+      return {
+        text: buf.subarray(0, bytesRead).toString('utf8'),
+        nextOffset: fromOffset + bytesRead,
+      };
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return { text: '', nextOffset: fromOffset };
+  }
+}
+
+export class LogWatcherService {
+  private state: LiveGameState = createInitialLiveGameState();
+  private customDir: string | null = null;
+  private detectedDir: string | null = null;
+  private activeDir: string | null = null;
+  private activeSessionFolder: string | null = null;
+  private watching = false;
+  private lastError: string | undefined;
+
+  private dirWatcher: fs.FSWatcher | null = null;
+  private pollTimer: NodeJS.Timeout | null = null;
+  private processTimer: NodeJS.Timeout | null = null;
+
+  private fileOffsets = new Map<string, number>();
+  private notifRemainder = '';
+  private seenTaskEventIds = new Set<string>();
+  private outputTail = '';
+
+  private onStateChanged: (state: LiveGameState) => void;
+  private onTaskEvent: (event: LiveTaskLogEvent) => void;
+
+  constructor(
+    onStateChanged: (state: LiveGameState) => void,
+    onTaskEvent: (event: LiveTaskLogEvent) => void
+  ) {
+    this.onStateChanged = onStateChanged;
+    this.onTaskEvent = onTaskEvent;
+  }
+
+  getState(): LiveGameState {
+    return { ...this.state };
+  }
+
+  getStatus(): LogWatcherStatus {
+    const dir = this.customDir || this.detectedDir;
+    const exists = Boolean(dir && fs.existsSync(dir));
+    return {
+      watching: this.watching,
+      directory: dir,
+      detectedDirectory: this.detectedDir,
+      isCustom: Boolean(this.customDir),
+      exists,
+      activeSessionFolder: this.activeSessionFolder,
+      error: this.lastError,
+    };
+  }
+
+  private emitState(): void {
+    this.state = {
+      ...this.state,
+      logsDirectory: this.activeDir,
+      activeSessionFolder: this.activeSessionFolder,
+      watching: this.watching,
+      error: this.lastError,
+    };
+    this.onStateChanged(this.getState());
+  }
+
+  async start(customDir: string | null): Promise<LogWatcherStatus> {
+    this.stop();
+    this.customDir = customDir;
+    this.lastError = undefined;
+
+    if (!this.detectedDir) {
+      this.detectedDir = await detectDefaultEftLogsDir();
+    }
+    this.activeDir = this.customDir || this.detectedDir;
+
+    const running = await checkEftProcessRunning();
+    this.state = {
+      ...createInitialLiveGameState(),
+      gameRunning: running,
+      phase: running ? 'menus' : 'offline',
+      logsDirectory: this.activeDir,
+    };
+
+    if (!this.activeDir || !fs.existsSync(this.activeDir)) {
+      this.watching = false;
+      this.lastError = this.activeDir
+        ? 'Logs folder does not exist'
+        : 'EFT installation Logs folder not detected automatically';
+      this.emitState();
+      this.startProcessPolling();
+      return this.getStatus();
+    }
+
+    try {
+      this.dirWatcher = fs.watch(this.activeDir, { persistent: false }, () => {
+        this.pollLatestSession().catch(() => {});
+      });
+      this.dirWatcher.on('error', (err) => {
+        this.lastError = err.message;
+        this.watching = false;
+        this.emitState();
+      });
+      this.watching = true;
+    } catch (err) {
+      this.watching = false;
+      this.lastError = err instanceof Error ? err.message : String(err);
+    }
+
+    await this.attachLatestSession(true);
+
+    this.pollTimer = setInterval(() => {
+      this.pollLatestSession().catch(() => {});
+    }, 2500);
+
+    this.startProcessPolling();
+    this.emitState();
+    return this.getStatus();
+  }
+
+  private startProcessPolling(): void {
+    if (this.processTimer) clearInterval(this.processTimer);
+    this.processTimer = setInterval(async () => {
+      const running = await checkEftProcessRunning();
+      if (running !== this.state.gameRunning) {
+        if (!running) {
+          this.state = {
+            ...this.state,
+            gameRunning: false,
+            phase: 'offline',
+            raidStartedAt: null,
+            phaseUpdatedAt: Date.now(),
+          };
+        } else {
+          this.state = {
+            ...this.state,
+            gameRunning: true,
+            phase: this.state.phase === 'offline' ? 'menus' : this.state.phase,
+            phaseUpdatedAt: Date.now(),
+          };
+        }
+        this.emitState();
+      }
+    }, 5000);
+  }
+
+  private async findSessionFolders(limit = 30): Promise<Array<{ name: string; fullPath: string; mtimeMs: number }>> {
+    if (!this.activeDir || !fs.existsSync(this.activeDir)) return [];
+    try {
+      const entries = await fsp.readdir(this.activeDir, { withFileTypes: true });
+      const dirs: Array<{ name: string; fullPath: string; mtimeMs: number }> = [];
+      for (const e of entries) {
+        if (!e.isDirectory() || !e.name.startsWith('log_')) continue;
+        const fullPath = path.join(this.activeDir, e.name);
+        try {
+          const st = await fsp.stat(fullPath);
+          dirs.push({ name: e.name, fullPath, mtimeMs: st.mtimeMs });
+        } catch {
+          // ignore
+        }
+      }
+      dirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      return dirs.slice(0, limit);
+    } catch {
+      return [];
+    }
+  }
+
+  private async attachLatestSession(initial: boolean): Promise<void> {
+    const sessions = await this.findSessionFolders(1);
+    if (sessions.length === 0) return;
+
+    const latest = sessions[0];
+    if (latest.fullPath === this.activeSessionFolder && !initial) return;
+
+    this.activeSessionFolder = latest.fullPath;
+    this.fileOffsets.clear();
+    this.notifRemainder = '';
+    this.outputTail = '';
+
+    const files = await fsp.readdir(latest.fullPath).catch(() => [] as string[]);
+
+    for (const f of files) {
+      const lower = f.toLowerCase();
+      if (!lower.endsWith('.log')) continue;
+      const fullPath = path.join(latest.fullPath, f);
+
+      if (this.state.gameRunning && lower.includes('application')) {
+        // Reconstruct live session state from current application log
+        const res = await readNewBytes(fullPath, 0);
+        this.fileOffsets.set(fullPath, res.nextOffset);
+        const appEvents = parseApplicationLogChunk(res.text);
+        for (const ev of appEvents) {
+          this.state = reduceLiveGameState(this.state, ev);
+        }
+      } else {
+        // Seek to EOF for notifications/output (or all files when game is offline)
+        const st = await fsp.stat(fullPath).catch(() => null);
+        this.fileOffsets.set(fullPath, st ? st.size : 0);
+      }
+    }
+  }
+
+  private async pollLatestSession(): Promise<void> {
+    if (!this.activeDir || !fs.existsSync(this.activeDir)) return;
+
+    const sessions = await this.findSessionFolders(1);
+    if (sessions.length > 0 && sessions[0].fullPath !== this.activeSessionFolder) {
+      await this.attachLatestSession(false);
+      this.emitState();
+    }
+
+    if (!this.activeSessionFolder) return;
+
+    const files = await fsp.readdir(this.activeSessionFolder).catch(() => [] as string[]);
+    let stateChanged = false;
+
+    for (const f of files) {
+      const lower = f.toLowerCase();
+      if (!lower.endsWith('.log')) continue;
+      const fullPath = path.join(this.activeSessionFolder, f);
+
+      if (lower.includes('application')) {
+        const prevOffset = this.fileOffsets.get(fullPath) ?? 0;
+        const { text, nextOffset } = await readNewBytes(fullPath, prevOffset);
+        this.fileOffsets.set(fullPath, nextOffset);
+        if (!text) continue;
+
+        const events = parseApplicationLogChunk(text);
+        for (const ev of events) {
+          this.state = reduceLiveGameState(this.state, ev);
+          stateChanged = true;
+        }
+      } else if (lower.includes('notifications')) {
+        const prevOffset = this.fileOffsets.get(fullPath) ?? 0;
+        const { text, nextOffset } = await readNewBytes(fullPath, prevOffset);
+        this.fileOffsets.set(fullPath, nextOffset);
+        if (!text) continue;
+
+        const combined = this.notifRemainder + text;
+        const parsed = parseNotificationsLogChunk(combined);
+        this.notifRemainder = parsed.remainder;
+
+        if (parsed.matchOver) {
+          this.state = reduceLiveGameState(this.state, { kind: 'match_over', timeMs: Date.now() });
+          stateChanged = true;
+        }
+
+        for (const ev of parsed.taskEvents) {
+          if (this.seenTaskEventIds.has(ev.id)) continue;
+          this.seenTaskEventIds.add(ev.id);
+          if (this.seenTaskEventIds.size > 500) {
+            const first = this.seenTaskEventIds.values().next().value;
+            if (first) this.seenTaskEventIds.delete(first);
+          }
+          this.onTaskEvent(ev);
+        }
+      } else if (lower.includes('output')) {
+        const prevOffset = this.fileOffsets.get(fullPath) ?? 0;
+        const { text, nextOffset } = await readNewBytes(fullPath, prevOffset);
+        this.fileOffsets.set(fullPath, nextOffset);
+        if (!text) continue;
+
+        const combined = this.outputTail + text;
+        if (parseOutputLogChunk(combined)) {
+          if (this.state.phase === 'in_raid' || this.state.phase === 'starting') {
+            this.state = reduceLiveGameState(this.state, { kind: 'raid_stopping', timeMs: Date.now() });
+            stateChanged = true;
+          }
+        }
+        this.outputTail = combined.slice(-64);
+      }
+    }
+
+    if (stateChanged) {
+      if (!this.state.gameRunning) {
+        this.state.gameRunning = true;
+      }
+      this.emitState();
+    }
+  }
+
+  async syncHistoricalTasks(maxSessions = 30): Promise<{ events: LiveTaskLogEvent[]; sessionsScanned: number }> {
+    const sessions = await this.findSessionFolders(maxSessions);
+    // Process oldest -> newest so chronological task state resolves cleanly
+    const ordered = [...sessions].reverse();
+    const events: LiveTaskLogEvent[] = [];
+    const dedupe = new Set<string>();
+
+    for (const session of ordered) {
+      const files = await fsp.readdir(session.fullPath).catch(() => [] as string[]);
+      for (const f of files) {
+        if (!f.toLowerCase().includes('notifications') || !f.toLowerCase().endsWith('.log')) continue;
+        const fullPath = path.join(session.fullPath, f);
+        try {
+          const content = await fsp.readFile(fullPath, 'utf8');
+          const parsed = parseNotificationsLogChunk(content);
+          for (const ev of parsed.taskEvents) {
+            if (dedupe.has(ev.id)) continue;
+            dedupe.add(ev.id);
+            events.push(ev);
+          }
+        } catch {
+          // ignore unreadable file
+        }
+      }
+    }
+
+    events.sort((a, b) => a.detectedAt - b.detectedAt);
+    return { events, sessionsScanned: ordered.length };
+  }
+
+  async chooseFolder(win: BrowserWindow | null): Promise<string | null> {
+    const defaultPath =
+      this.activeDir && fs.existsSync(this.activeDir) ? this.activeDir : app.getPath('documents');
+    const result = win
+      ? await dialog.showOpenDialog(win, {
+          title: 'Select Escape from Tarkov Logs Folder',
+          defaultPath,
+          properties: ['openDirectory'],
+        })
+      : await dialog.showOpenDialog({
+          title: 'Select Escape from Tarkov Logs Folder',
+          properties: ['openDirectory'],
+        });
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0];
+  }
+
+  stop(): void {
+    if (this.dirWatcher) {
+      this.dirWatcher.close();
+      this.dirWatcher = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.processTimer) {
+      clearInterval(this.processTimer);
+      this.processTimer = null;
+    }
+    this.watching = false;
+  }
+}

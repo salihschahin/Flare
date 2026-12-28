@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "outDir": "dist-test",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "noEmitOnError": true
+  },
+  "include": [
+    "tests/core-logic.test.ts",
+    "src/utils/fleaFee.ts",
+    "src/utils/screenshotParser.ts",
+    "src/utils/economyEngine.ts",
+    "src/utils/questEngine.ts",
+    "src/utils/questMapMarkers.ts",
+    "src/utils/mapIcons.ts",
+    "src/utils/floorMatcher.ts",
+    "src/utils/eftLogParser.ts",
+    "src/utils/raidRouteSolver.ts",
+    "src/utils/stashMatcher.ts",
+    "src/types/tarkov.ts"
+  ]
+}

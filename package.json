@@ -1,0 +1,43 @@
+{
+  "name": "tarkov-tactical-companion",
+  "version": "1.0.0",
+  "description": "Windows desktop tactical companion for Escape from Tarkov: Economy, Interactive Maps & Screenshot Pin, Quest Helper, and Hideout tracking.",
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "fetch-maps": "node scripts/fetch-maps-config.mjs",
+    "generate-icon": "node scripts/generate-icon.mjs",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:renderer": "vite build",
+    "build": "npm run build:electron && npm run build:renderer",
+    "build:exe": "npm run generate-icon && npm run build && node scripts/package-exe.mjs",
+    "dev:vite": "vite --host 127.0.0.1 --port 5173",
+    "dev:electron": "wait-on tcp:127.0.0.1:5173 && electron .",
+    "dev": "npm run build:electron && concurrently -k \"npm run dev:vite\" \"npm run dev:electron\"",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/core-logic.test.js"
+  },
+  "dependencies": {
+    "jsonpath-plus": "^11.3.1",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "@tailwindcss/vite": "^4.1.8",
+    "@types/leaflet": "^1.9.18",
+    "@types/node": "^22.15.30",
+    "@types/react": "^19.1.6",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.1",
+    "concurrently": "^9.1.2",
+    "electron": "^45.8.2",
+    "tailwindcss": "^4.1.8",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "wait-on": "^8.0.3"
+  }
+}

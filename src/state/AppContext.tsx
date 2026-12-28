@@ -1,0 +1,768 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { getBridge } from '../services/bridge';
+import {
+  createDefaultPersistedState,
+  createDefaultProfile,
+  type AppViewId,
+  type EconomyDeepLinkTarget,
+  type GameDataBundle,
+  type GameMode,
+  type LiveGameState,
+  type LiveTaskLogEvent,
+  type LogWatcherStatus,
+  type MapDeepLinkTarget,
+  type ParsedScreenshotPin,
+  type PersistedAppState,
+  type PlayerProfile,
+  type QuestDeepLinkTarget,
+  type RawScreenshotFile,
+  type StashGridRegion,
+  type WatcherStatus,
+} from '../types/tarkov';
+import { createInitialLiveGameState } from '../utils/eftLogParser';
+import {
+  buildKeepOrSellIndex,
+  getFeeOptionsFromProfile,
+  type ItemDemandEntry,
+} from '../utils/economyEngine';
+import type { FleaFeeOptions } from '../utils/fleaFee';
+import { guessMapsContainingPoint } from '../utils/mapProjection';
+import { computeTaskStatuses, getUpstreamPrerequisites, type TaskStatus } from '../utils/questEngine';
+
+interface ToastMessage {
+  id: number;
+  text: string;
+  tone: 'info' | 'success' | 'warning' | 'error';
+}
+
+interface AppContextValue {
+  activeView: AppViewId;
+  setActiveView: (view: AppViewId) => void;
+  gameMode: GameMode;
+  switchGameMode: (mode: GameMode) => void;
+  bundle: GameDataBundle | null;
+  loadingData: boolean;
+  refreshingPrices: boolean;
+  dataError: string | null;
+  refreshAllData: () => Promise<void>;
+  refreshLivePrices: () => Promise<void>;
+  persistedState: PersistedAppState;
+  profile: PlayerProfile;
+  updateProfile: (updater: (prev: PlayerProfile) => PlayerProfile) => void;
+  toggleTaskComplete: (taskId: string) => void;
+  completeTaskWithPrereqs: (taskId: string) => void;
+  toggleObjectiveComplete: (objectiveId: string) => void;
+  toggleActiveTask: (taskId: string) => void;
+  togglePinTask: (taskId: string) => void;
+  adjustCollectedItem: (itemId: string, deltaOrValue: number, absolute?: boolean) => void;
+  toggleOwnedKey: (keyId: string) => void;
+  setHideoutLevel: (stationId: string, level: number) => void;
+  setTraderLevel: (traderId: string, level: number) => void;
+  setStashGridCalibration: (grid: StashGridRegion | null) => void;
+  resetCurrentProfile: () => void;
+  replacePersistedState: (state: PersistedAppState) => void;
+  taskStatuses: Record<string, TaskStatus>;
+  keepOrSellIndex: Record<string, ItemDemandEntry>;
+  feeOptions: FleaFeeOptions;
+  icLevel: number;
+  setIcLevelQuick: (level: number) => void;
+  watcherStatus: WatcherStatus | null;
+  setWatcherStatus: (status: WatcherStatus) => void;
+  logWatcherStatus: LogWatcherStatus | null;
+  setLogWatcherStatus: (status: LogWatcherStatus) => void;
+  liveGameState: LiveGameState;
+  recentLogTaskEvents: LiveTaskLogEvent[];
+  latestRawScreenshot: RawScreenshotFile | null;
+  syncTasksFromEftLogs: () => Promise<{ started: number; finished: number; sessionsScanned: number }>;
+  simulateLiveRaid: (mapKey: string | null) => void;
+  recentPins: ParsedScreenshotPin[];
+  activePin: ParsedScreenshotPin | null;
+  pushPin: (pin: ParsedScreenshotPin, navigateToMap?: boolean) => void;
+  clearActivePin: () => void;
+  loadLatestScreenshots: () => Promise<ParsedScreenshotPin[]>;
+  mapDeepLink: MapDeepLinkTarget | null;
+  navigateToMap: (target: Omit<MapDeepLinkTarget, 'nonce'>) => void;
+  economyDeepLink: EconomyDeepLinkTarget | null;
+  navigateToEconomy: (target: Omit<EconomyDeepLinkTarget, 'nonce'>) => void;
+  questDeepLink: QuestDeepLinkTarget | null;
+  navigateToQuest: (taskId: string) => void;
+  searchOpen: boolean;
+  setSearchOpen: (open: boolean) => void;
+  toast: ToastMessage | null;
+  showToast: (text: string, tone?: ToastMessage['tone']) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const bridge = useMemo(() => getBridge(), []);
+  const [activeView, setActiveView] = useState<AppViewId>('dashboard');
+  const [persistedState, setPersistedState] = useState<PersistedAppState>(createDefaultPersistedState);
+  const [stateLoaded, setStateLoaded] = useState(false);
+
+  const [bundlesByMode, setBundlesByMode] = useState<Partial<Record<GameMode, GameDataBundle>>>({});
+  const [loadingData, setLoadingData] = useState(true);
+  const [refreshingPrices, setRefreshingPrices] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  const [watcherStatus, setWatcherStatus] = useState<WatcherStatus | null>(null);
+  const [logWatcherStatus, setLogWatcherStatus] = useState<LogWatcherStatus | null>(null);
+  const [realLiveGameState, setRealLiveGameState] = useState<LiveGameState>(createInitialLiveGameState);
+  const [simulatedMapKey, setSimulatedMapKey] = useState<string | null>(null);
+  const [simulatedStartedAt, setSimulatedStartedAt] = useState<number | null>(null);
+  const [recentLogTaskEvents, setRecentLogTaskEvents] = useState<LiveTaskLogEvent[]>([]);
+  const [latestRawScreenshot, setLatestRawScreenshot] = useState<RawScreenshotFile | null>(null);
+  const [recentPins, setRecentPins] = useState<ParsedScreenshotPin[]>([]);
+  const [activePin, setActivePin] = useState<ParsedScreenshotPin | null>(null);
+  const bundleRef = useRef<GameDataBundle | null>(null);
+
+  const [mapDeepLink, setMapDeepLink] = useState<MapDeepLinkTarget | null>(null);
+  const [economyDeepLink, setEconomyDeepLink] = useState<EconomyDeepLinkTarget | null>(null);
+  const [questDeepLink, setQuestDeepLink] = useState<QuestDeepLinkTarget | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const gameMode = persistedState.activeGameMode;
+  const profile = persistedState.profiles[gameMode];
+  const bundle = bundlesByMode[gameMode] ?? null;
+  bundleRef.current = bundle;
+
+  const liveGameState = useMemo<LiveGameState>(() => {
+    if (simulatedMapKey) {
+      return {
+        ...realLiveGameState,
+        gameRunning: true,
+        phase: 'in_raid',
+        sessionMode: gameMode,
+        mapKey: simulatedMapKey,
+        rawLocation: `SIM:${simulatedMapKey}`,
+        raidMode: 'Online',
+        raidId: 'SIM001',
+        raidStartedAt: simulatedStartedAt ?? Date.now(),
+        phaseUpdatedAt: simulatedStartedAt ?? Date.now(),
+        isSimulated: true,
+      };
+    }
+    return realLiveGameState;
+  }, [realLiveGameState, simulatedMapKey, simulatedStartedAt, gameMode]);
+
+  const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
+  }, []);
+
+  // Load persisted profile state + watcher status + live game status on boot
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [loaded, status, logStatus, liveState] = await Promise.all([
+          bridge.loadState(),
+          bridge.getWatcherStatus(),
+          bridge.getLogWatcherStatus(),
+          bridge.getLiveGameState(),
+        ]);
+        if (!active) return;
+        setPersistedState(loaded);
+        setWatcherStatus(status);
+        setLogWatcherStatus(logStatus);
+        if (liveState) setRealLiveGameState(liveState);
+      } catch (err) {
+        console.warn('Initial state load failed:', err);
+      } finally {
+        if (active) setStateLoaded(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [bridge]);
+
+  // Debounced persist whenever state changes after initial load
+  useEffect(() => {
+    if (!stateLoaded) return;
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      bridge.saveState(persistedState).catch((err) => console.warn('Save failed:', err));
+    }, 250);
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, [persistedState, stateLoaded, bridge]);
+
+  // Fetch data bundle when gameMode changes or on boot
+  const fetchModeData = useCallback(
+    async (mode: GameMode, forceRefresh = false) => {
+      setLoadingData(true);
+      setDataError(null);
+      try {
+        const data = await bridge.getGameData(mode, forceRefresh);
+        setBundlesByMode((prev) => ({ ...prev, [mode]: data }));
+        if (data.staleOffline) {
+          showToast('Offline mode: showing cached Tarkov data', 'warning');
+        } else if (forceRefresh) {
+          showToast(`Synced ${mode === 'pve' ? 'PvE' : 'PvP'} live data from json.tarkov.dev`, 'success');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setDataError(msg);
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [bridge, showToast]
+  );
+
+  useEffect(() => {
+    if (!stateLoaded) return;
+    if (!bundlesByMode[gameMode]) {
+      fetchModeData(gameMode, false);
+    }
+  }, [stateLoaded, gameMode, bundlesByMode, fetchModeData]);
+
+  const refreshAllData = useCallback(async () => {
+    await fetchModeData(gameMode, true);
+  }, [fetchModeData, gameMode]);
+
+  const refreshLivePrices = useCallback(async () => {
+    if (!bundle) {
+      await fetchModeData(gameMode, true);
+      return;
+    }
+    setRefreshingPrices(true);
+    try {
+      const update = await bridge.refreshPrices(gameMode);
+      setBundlesByMode((prev) => {
+        const current = prev[gameMode];
+        if (!current) return prev;
+        const nextItems = { ...current.items };
+        for (const [id, rub] of Object.entries(update.prices)) {
+          const it = nextItems[id];
+          if (it) {
+            nextItems[id] = {
+              ...it,
+              lastLowPrice: rub.lastLowPrice ?? null,
+              avg24hPrice: rub.avg24hPrice ?? null,
+              low24hPrice: rub.low24hPrice ?? null,
+              high24hPrice: rub.high24hPrice ?? null,
+              changeLast48h: rub.changeLast48h ?? null,
+              changeLast48hPercent: rub.changeLast48hPercent ?? null,
+              lastOfferCount: rub.lastOfferCount ?? null,
+              lastScan: rub.lastScan ?? null,
+            };
+          }
+        }
+        return {
+          ...prev,
+          [gameMode]: { ...current, items: nextItems, pricesUpdatedAt: update.pricesUpdatedAt },
+        };
+      });
+      showToast(`Live ${gameMode === 'pve' ? 'PvE' : 'PvP'} Flea prices updated`, 'success');
+    } catch (err) {
+      showToast(`Price refresh failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setRefreshingPrices(false);
+    }
+  }, [bridge, bundle, fetchModeData, gameMode, showToast]);
+
+  const pushPin = useCallback(
+    (pin: ParsedScreenshotPin, navigateToMap = false) => {
+      const candidates = guessMapsContainingPoint(pin.position.x, pin.position.z);
+      const enriched: ParsedScreenshotPin = {
+        ...pin,
+        suggestedMapKey: pin.suggestedMapKey ?? candidates[0] ?? null,
+      };
+      setActivePin(enriched);
+      setRecentPins((prev) => {
+        const filtered = prev.filter((p) => p.id !== enriched.id);
+        return [enriched, ...filtered].slice(0, 15);
+      });
+      if (navigateToMap) {
+        setActiveView('maps');
+        if (enriched.suggestedMapKey) {
+          setMapDeepLink({
+            mapKey: enriched.suggestedMapKey,
+            position: enriched.position,
+            nonce: Date.now(),
+          });
+        }
+      }
+    },
+    []
+  );
+
+  // Subscribe to live EFT screenshots (both coordinate pins and raw files for Stash Scanner)
+  useEffect(() => {
+    const unsubPin = bridge.onScreenshotDetected((pin) => {
+      pushPin(pin, false);
+      showToast(
+        `Screenshot pin detected (${pin.position.x.toFixed(1)}, ${pin.position.z.toFixed(1)})`,
+        'success'
+      );
+    });
+    const unsubRaw = bridge.onRawScreenshotDetected((file) => {
+      setLatestRawScreenshot(file);
+    });
+    return () => {
+      unsubPin();
+      unsubRaw();
+    };
+  }, [bridge, pushPin, showToast]);
+
+  // Subscribe to live EFT game state & quest notifications
+  useEffect(() => {
+    const unsubState = bridge.onLiveGameStateChanged((state) => {
+      setRealLiveGameState(state);
+    });
+    const unsubTask = bridge.onLiveTaskEvent((ev) => {
+      setRecentLogTaskEvents((prev) => [ev, ...prev].slice(0, 40));
+      const matchedTask = bundleRef.current?.tasks.find((t) => t.id === ev.taskId);
+      if (!matchedTask) return;
+
+      setPersistedState((prev) => {
+        const mode = prev.activeGameMode;
+        const prof = prev.profiles[mode];
+        if (ev.status === 'started') {
+          return {
+            ...prev,
+            profiles: {
+              ...prev.profiles,
+              [mode]: {
+                ...prof,
+                activeTaskIds: Array.from(new Set([...prof.activeTaskIds, ev.taskId])),
+                completedTaskIds: prof.completedTaskIds.filter((id) => id !== ev.taskId),
+              },
+            },
+          };
+        }
+        if (ev.status === 'finished') {
+          return {
+            ...prev,
+            profiles: {
+              ...prev.profiles,
+              [mode]: {
+                ...prof,
+                activeTaskIds: prof.activeTaskIds.filter((id) => id !== ev.taskId),
+                completedTaskIds: Array.from(new Set([...prof.completedTaskIds, ev.taskId])),
+                pinnedTaskIds: prof.pinnedTaskIds.filter((id) => id !== ev.taskId),
+              },
+            },
+          };
+        }
+        return {
+          ...prev,
+          profiles: {
+            ...prev.profiles,
+            [mode]: {
+              ...prof,
+              activeTaskIds: prof.activeTaskIds.filter((id) => id !== ev.taskId),
+            },
+          },
+        };
+      });
+
+      if (ev.status === 'started') {
+        showToast(`Quest Accepted: ${matchedTask.name}`, 'info');
+      } else if (ev.status === 'finished') {
+        showToast(`Quest Completed: ${matchedTask.name}`, 'success');
+      } else {
+        showToast(`Quest Failed: ${matchedTask.name}`, 'warning');
+      }
+    });
+    return () => {
+      unsubState();
+      unsubTask();
+    };
+  }, [bridge, showToast]);
+
+  // Ctrl+K global search shortcut
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
+  const switchGameMode = useCallback((mode: GameMode) => {
+    setPersistedState((prev) => (prev.activeGameMode === mode ? prev : { ...prev, activeGameMode: mode }));
+  }, []);
+
+  const updateProfile = useCallback(
+    (updater: (prev: PlayerProfile) => PlayerProfile) => {
+      setPersistedState((prev) => {
+        const mode = prev.activeGameMode;
+        return {
+          ...prev,
+          profiles: {
+            ...prev.profiles,
+            [mode]: updater(prev.profiles[mode]),
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const toggleTaskComplete = useCallback(
+    (taskId: string) => {
+      updateProfile((prev) => {
+        const exists = prev.completedTaskIds.includes(taskId);
+        return {
+          ...prev,
+          completedTaskIds: exists
+            ? prev.completedTaskIds.filter((id) => id !== taskId)
+            : [...prev.completedTaskIds, taskId],
+          activeTaskIds: exists
+            ? prev.activeTaskIds
+            : prev.activeTaskIds.filter((id) => id !== taskId),
+          pinnedTaskIds: exists ? prev.pinnedTaskIds : prev.pinnedTaskIds.filter((id) => id !== taskId),
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const completeTaskWithPrereqs = useCallback(
+    (taskId: string) => {
+      if (!bundle) return;
+      const byId = new Map(bundle.tasks.map((t) => [t.id, t]));
+      const prereqs = getUpstreamPrerequisites(taskId, byId);
+      updateProfile((prev) => {
+        const merged = new Set([...prev.completedTaskIds, taskId, ...prereqs]);
+        return {
+          ...prev,
+          completedTaskIds: Array.from(merged),
+          activeTaskIds: prev.activeTaskIds.filter((id) => !merged.has(id)),
+          pinnedTaskIds: prev.pinnedTaskIds.filter((id) => !merged.has(id)),
+        };
+      });
+      showToast(`Completed task + ${prereqs.length} prerequisites`, 'success');
+    },
+    [bundle, updateProfile, showToast]
+  );
+
+  const toggleActiveTask = useCallback(
+    (taskId: string) => {
+      updateProfile((prev) => {
+        const exists = prev.activeTaskIds.includes(taskId);
+        return {
+          ...prev,
+          activeTaskIds: exists
+            ? prev.activeTaskIds.filter((id) => id !== taskId)
+            : [...prev.activeTaskIds, taskId],
+          completedTaskIds: exists
+            ? prev.completedTaskIds
+            : prev.completedTaskIds.filter((id) => id !== taskId),
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const syncTasksFromEftLogs = useCallback(async () => {
+    const res = await bridge.syncTaskHistory(30);
+    const knownIds = new Set((bundleRef.current?.tasks ?? []).map((t) => t.id));
+    let started = 0;
+    let finished = 0;
+
+    if (res.events.length > 0) {
+      setRecentLogTaskEvents((prev) => {
+        const seen = new Set(prev.map((e) => e.id));
+        const merged = [...res.events.slice(-40).reverse().filter((e) => !seen.has(e.id)), ...prev];
+        return merged.slice(0, 40);
+      });
+    }
+
+    updateProfile((prev) => {
+      const active = new Set(prev.activeTaskIds);
+      const completed = new Set(prev.completedTaskIds);
+      for (const ev of res.events) {
+        if (knownIds.size > 0 && !knownIds.has(ev.taskId)) continue;
+        if (ev.status === 'started') {
+          if (!completed.has(ev.taskId)) {
+            active.add(ev.taskId);
+            started += 1;
+          }
+        } else if (ev.status === 'finished') {
+          active.delete(ev.taskId);
+          completed.add(ev.taskId);
+          finished += 1;
+        } else if (ev.status === 'failed') {
+          active.delete(ev.taskId);
+        }
+      }
+      return {
+        ...prev,
+        activeTaskIds: Array.from(active),
+        completedTaskIds: Array.from(completed),
+      };
+    });
+
+    if (res.sessionsScanned === 0) {
+      showToast('No EFT session logs found. Check Logs folder in Config.', 'warning');
+    } else {
+      showToast(
+        `Scanned ${res.sessionsScanned} log sessions (${started} active, ${finished} completed events)`,
+        'success'
+      );
+    }
+    return { started, finished, sessionsScanned: res.sessionsScanned };
+  }, [bridge, updateProfile, showToast]);
+
+  const simulateLiveRaid = useCallback((mapKey: string | null) => {
+    setSimulatedMapKey(mapKey);
+    setSimulatedStartedAt(mapKey ? Date.now() : null);
+    if (mapKey) {
+      showToast(`Simulating live raid on ${mapKey}`, 'info');
+    } else {
+      showToast('Stopped live raid simulation', 'info');
+    }
+  }, [showToast]);
+
+  const setStashGridCalibration = useCallback((grid: StashGridRegion | null) => {
+    setPersistedState((prev) => ({
+      ...prev,
+      stashGridCalibration: grid,
+    }));
+  }, []);
+
+  const toggleObjectiveComplete = useCallback(
+    (objectiveId: string) => {
+      updateProfile((prev) => {
+        const exists = prev.completedObjectiveIds.includes(objectiveId);
+        return {
+          ...prev,
+          completedObjectiveIds: exists
+            ? prev.completedObjectiveIds.filter((id) => id !== objectiveId)
+            : [...prev.completedObjectiveIds, objectiveId],
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const togglePinTask = useCallback(
+    (taskId: string) => {
+      updateProfile((prev) => {
+        const exists = prev.pinnedTaskIds.includes(taskId);
+        return {
+          ...prev,
+          pinnedTaskIds: exists
+            ? prev.pinnedTaskIds.filter((id) => id !== taskId)
+            : [...prev.pinnedTaskIds, taskId],
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const adjustCollectedItem = useCallback(
+    (itemId: string, deltaOrValue: number, absolute = false) => {
+      updateProfile((prev) => {
+        const cur = prev.collectedItems[itemId] ?? 0;
+        const nextVal = Math.max(0, Math.round(absolute ? deltaOrValue : cur + deltaOrValue));
+        const nextMap = { ...prev.collectedItems };
+        if (nextVal === 0) {
+          delete nextMap[itemId];
+        } else {
+          nextMap[itemId] = nextVal;
+        }
+        return { ...prev, collectedItems: nextMap };
+      });
+    },
+    [updateProfile]
+  );
+
+  const toggleOwnedKey = useCallback(
+    (keyId: string) => {
+      updateProfile((prev) => {
+        const exists = prev.ownedKeyIds.includes(keyId);
+        return {
+          ...prev,
+          ownedKeyIds: exists
+            ? prev.ownedKeyIds.filter((id) => id !== keyId)
+            : [...prev.ownedKeyIds, keyId],
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const setHideoutLevel = useCallback(
+    (stationId: string, level: number) => {
+      updateProfile((prev) => ({
+        ...prev,
+        hideoutLevels: { ...prev.hideoutLevels, [stationId]: Math.max(0, level) },
+      }));
+    },
+    [updateProfile]
+  );
+
+  const setTraderLevel = useCallback(
+    (traderId: string, level: number) => {
+      updateProfile((prev) => ({
+        ...prev,
+        traderLevels: { ...prev.traderLevels, [traderId]: Math.max(1, Math.min(4, level)) },
+      }));
+    },
+    [updateProfile]
+  );
+
+  const resetCurrentProfile = useCallback(() => {
+    setPersistedState((prev) => ({
+      ...prev,
+      profiles: {
+        ...prev.profiles,
+        [prev.activeGameMode]: createDefaultProfile(),
+      },
+    }));
+    showToast(`Reset ${gameMode === 'pve' ? 'PvE' : 'PvP'} profile`, 'info');
+  }, [gameMode, showToast]);
+
+  const replacePersistedState = useCallback((state: PersistedAppState) => {
+    setPersistedState(state);
+  }, []);
+
+  const taskStatuses = useMemo(() => {
+    if (!bundle) return {};
+    return computeTaskStatuses(bundle.tasks, profile);
+  }, [bundle, profile]);
+
+  const keepOrSellIndex = useMemo(() => {
+    if (!bundle) return {};
+    return buildKeepOrSellIndex(bundle, profile);
+  }, [bundle, profile]);
+
+  const feeOptions = useMemo<FleaFeeOptions>(() => {
+    if (!bundle) return { Ti: 0.05, Tr: 0.05, intelligenceCenterLevel: 0, hideoutManagementLevel: 0 };
+    return getFeeOptionsFromProfile(bundle, profile);
+  }, [bundle, profile]);
+
+  const icStationId = useMemo(
+    () => bundle?.hideoutStations.find((s) => s.normalizedName === 'intelligence-center')?.id,
+    [bundle]
+  );
+  const icLevel = icStationId ? profile.hideoutLevels[icStationId] ?? 0 : 0;
+
+  const setIcLevelQuick = useCallback(
+    (level: number) => {
+      if (!icStationId) return;
+      setHideoutLevel(icStationId, level);
+    },
+    [icStationId, setHideoutLevel]
+  );
+
+  const loadLatestScreenshots = useCallback(async () => {
+    const pins = await bridge.scanLatestScreenshots(15);
+    const enriched = pins.map((p) => {
+      const candidates = guessMapsContainingPoint(p.position.x, p.position.z);
+      return { ...p, suggestedMapKey: candidates[0] ?? null };
+    });
+    setRecentPins(enriched);
+    if (enriched[0]) {
+      setActivePin(enriched[0]);
+      showToast(`Loaded latest pin: ${enriched[0].filename}`, 'success');
+    } else {
+      showToast('No EFT coordinate screenshots found in folder', 'info');
+    }
+    return enriched;
+  }, [bridge, showToast]);
+
+  const navigateToMap = useCallback((target: Omit<MapDeepLinkTarget, 'nonce'>) => {
+    setMapDeepLink({ ...target, nonce: Date.now() });
+    setActiveView('maps');
+  }, []);
+
+  const navigateToEconomy = useCallback((target: Omit<EconomyDeepLinkTarget, 'nonce'>) => {
+    setEconomyDeepLink({ ...target, nonce: Date.now() });
+    setActiveView('economy');
+  }, []);
+
+  const navigateToQuest = useCallback((taskId: string) => {
+    setQuestDeepLink({ taskId, nonce: Date.now() });
+    setActiveView('quests');
+  }, []);
+
+  const clearActivePin = useCallback(() => setActivePin(null), []);
+
+  const value: AppContextValue = {
+    activeView,
+    setActiveView,
+    gameMode,
+    switchGameMode,
+    bundle,
+    loadingData,
+    refreshingPrices,
+    dataError,
+    refreshAllData,
+    refreshLivePrices,
+    persistedState,
+    profile,
+    updateProfile,
+    toggleTaskComplete,
+    completeTaskWithPrereqs,
+    toggleObjectiveComplete,
+    toggleActiveTask,
+    togglePinTask,
+    adjustCollectedItem,
+    toggleOwnedKey,
+    setHideoutLevel,
+    setTraderLevel,
+    setStashGridCalibration,
+    resetCurrentProfile,
+    replacePersistedState,
+    taskStatuses,
+    keepOrSellIndex,
+    feeOptions,
+    icLevel,
+    setIcLevelQuick,
+    watcherStatus,
+    setWatcherStatus,
+    logWatcherStatus,
+    setLogWatcherStatus,
+    liveGameState,
+    recentLogTaskEvents,
+    latestRawScreenshot,
+    syncTasksFromEftLogs,
+    simulateLiveRaid,
+    recentPins,
+    activePin,
+    pushPin,
+    clearActivePin,
+    loadLatestScreenshots,
+    mapDeepLink,
+    navigateToMap,
+    economyDeepLink,
+    navigateToEconomy,
+    questDeepLink,
+    navigateToQuest,
+    searchOpen,
+    setSearchOpen,
+    toast,
+    showToast,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

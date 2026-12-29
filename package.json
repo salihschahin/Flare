@@ -2,6 +2,15 @@
   "name": "flare",
   "version": "1.0.0",
   "description": "Flare — Escape from Tarkov desktop companion for Live Raid routing, Economy, Stash Scanner, Interactive Maps, and Quest tracking.",
+  "license": "MIT",
+  "homepage": "https://github.com/salihschahin/Flare#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/salihschahin/Flare.git"
+  },
+  "bugs": {
+    "url": "https://github.com/salihschahin/Flare/issues"
+  },
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "fetch-maps": "node scripts/fetch-maps-config.mjs",

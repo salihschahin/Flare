@@ -42,6 +42,7 @@ async function main() {
       /^\/dist-test($|\/)/,
       /^\/scripts($|\/)/,
       /^\/release($|\/)/,
+      /^\/docs($|\/)/,
       /^\/tsconfig.*\.json$/,
       /^\/vite\.config\.ts$/,
       /^\/index\.html$/,

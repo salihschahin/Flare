@@ -12,7 +12,7 @@ Live Raid route solver · Economy & Flea fee analysis · Local Stash Screenshot 
 [![Modes](https://img.shields.io/badge/Modes-PvP%20%26%20PvE-1e293b?style=flat-square&color=e5a95c&labelColor=0f172a)](#why-flare)
 [![Compliance](https://img.shields.io/badge/100%25%20Local-Read--Only%20%26%20ToS--Safe-10b981?style=flat-square&labelColor=0f172a)](#why-flare)
 [![Stack](https://img.shields.io/badge/Built%20With-Electron%20%C2%B7%20React%20%C2%B7%20TypeScript-334155?style=flat-square&labelColor=0f172a)](#tech-stack)
-[![License](https://img.shields.io/badge/License-MIT-e5a95c?style=flat-square&labelColor=0f172a)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPLv3-e5a95c?style=flat-square&labelColor=0f172a)](LICENSE)
 
 [Features](#features) · [Recommended EFT Setup](#recommended-eft-setup) · [Quick Start & Build](#development--build) · [License](#license)
 
@@ -134,4 +134,4 @@ Outputs the standalone desktop build to `release/Flare-win32-x64/Flare.exe` and 
 
 *Flare is an independent community project and is not affiliated with, endorsed by, or connected to Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited.*
 
-Released under the [MIT License](LICENSE).
+Released under the [GNU General Public License v3.0](LICENSE).

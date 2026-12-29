@@ -2,7 +2,7 @@
   "name": "flare",
   "version": "1.0.0",
   "description": "Flare — Escape from Tarkov desktop companion for Live Raid routing, Economy, Stash Scanner, Interactive Maps, and Quest tracking.",
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "homepage": "https://github.com/salihschahin/Flare#readme",
   "repository": {
     "type": "git",

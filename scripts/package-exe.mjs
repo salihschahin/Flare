@@ -8,7 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const RELEASE_DIR = path.join(ROOT_DIR, 'release');
 const ICON_PATH = path.join(ROOT_DIR, 'build', 'icon.ico');
-const SHORTCUT_PATH = path.join(ROOT_DIR, 'Tarkov Tactical Companion.lnk');
+const SHORTCUT_PATH = path.join(ROOT_DIR, 'Flare.lnk');
 
 async function main() {
   if (!fs.existsSync(ICON_PATH)) {
@@ -18,7 +18,7 @@ async function main() {
   console.log('Packaging standalone Windows .exe with @electron/packager...');
   const appPaths = await packager({
     dir: ROOT_DIR,
-    name: 'Tarkov Tactical Companion',
+    name: 'Flare',
     platform: 'win32',
     arch: 'x64',
     out: RELEASE_DIR,
@@ -31,9 +31,9 @@ async function main() {
     appVersion: '1.0.0',
     buildVersion: '1.0.0',
     win32metadata: {
-      CompanyName: 'Tarkov Tactical Companion',
-      FileDescription: 'Escape from Tarkov Tactical Companion',
-      ProductName: 'Tarkov Tactical Companion',
+      CompanyName: 'Flare',
+      FileDescription: 'Flare — Escape from Tarkov Companion',
+      ProductName: 'Flare',
     },
     ignore: [
       /^\/src($|\/)/,
@@ -45,12 +45,13 @@ async function main() {
       /^\/tsconfig.*\.json$/,
       /^\/vite\.config\.ts$/,
       /^\/index\.html$/,
+      /^\/Flare\.lnk$/,
       /^\/Tarkov Tactical Companion\.lnk$/,
     ],
   });
 
   const outDir = appPaths[0];
-  const exePath = path.join(outDir, 'Tarkov Tactical Companion.exe');
+  const exePath = path.join(outDir, 'Flare.exe');
   if (!fs.existsSync(exePath)) {
     throw new Error(`Expected executable not found at ${exePath}`);
   }
@@ -65,7 +66,7 @@ async function main() {
     `$sc.TargetPath = '${exePath.replace(/'/g, "''")}'`,
     `$sc.WorkingDirectory = '${outDir.replace(/'/g, "''")}'`,
     `$sc.IconLocation = '${ICON_PATH.replace(/'/g, "''")},0'`,
-    "$sc.Description = 'Tarkov Tactical Companion - Economy, Maps & Quest Helper'",
+    "$sc.Description = 'Flare - Escape from Tarkov Companion'",
     '$sc.Save()',
   ].join('; ');
 

@@ -136,53 +136,53 @@ export function DashboardView() {
   const lkPct = stats.lkTotal > 0 ? Math.round((stats.lkDone / stats.lkTotal) * 100) : 0;
 
   return (
-    <div className="p-5 space-y-5 max-w-[1440px] mx-auto">
+    <div className="p-7 space-y-7 max-w-[1440px] mx-auto">
       {/* Header Banner */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
         <div>
-          <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#d2af78]">
-            {gameMode === 'pve' ? 'PvE Zone Intelligence' : 'PvP Live Economy & Raid Ops'}
+          <div className="text-xs font-semibold text-[#e5a95c]">
+            Flare · {gameMode === 'pve' ? 'PvE' : 'PvP'}
           </div>
-          <h1 className="text-2xl font-black text-[#f0ece0] tracking-tight mt-0.5">
-            Command Center
+          <h1 className="text-2xl font-bold text-[#f2ede0] tracking-tight mt-0.5">
+            Overview
           </h1>
-          <p className="text-xs text-[#9aa2b1] mt-1 font-mono-num">
+          <p className="text-xs text-[#8e98aa] mt-1 font-mono-num">
             {Object.keys(bundle.items).length.toLocaleString()} items · {bundle.tasks.length} tasks ·{' '}
-            {bundle.crafts.length} crafts · {bundle.barters.length} barters synced live
+            {bundle.crafts.length} crafts · {bundle.barters.length} barters
           </p>
         </div>
 
         {/* Quick Item Lookup */}
-        <div className="relative w-full lg:w-[410px]">
-          <div className="tactical-card flex items-center gap-2.5 h-10 px-3 rounded-md border border-[#2a3340] focus-within:border-[#d2af78]/70 transition-colors">
-            <Search className="w-4 h-4 text-[#d2af78] shrink-0" />
+        <div className="relative w-full lg:w-[420px]">
+          <div className="tactical-card flex items-center gap-2.5 h-10 px-3.5 rounded-xl border border-[#242e40] focus-within:border-[#e5a95c]/60 transition-colors">
+            <Search className="w-4 h-4 text-[#e5a95c] shrink-0" />
             <input
               value={quickQuery}
               onChange={(e) => setQuickQuery(e.target.value)}
               placeholder="Quick price & Keep/Sell lookup (e.g. LEDX, Bolts)..."
-              className="w-full bg-transparent text-xs text-[#e6e2d6] placeholder-[#656e7d] outline-none"
+              className="w-full bg-transparent text-xs text-[#ebe7dc] placeholder-[#667085] outline-none"
             />
           </div>
           {quickResults.length > 0 && (
-            <div className="absolute right-0 left-0 top-11 z-30 rounded-md bg-[#13171f] border border-[#2d3542] shadow-2xl overflow-hidden divide-y divide-[#1d232c]">
+            <div className="flare-popover absolute right-0 left-0 top-12 z-30 overflow-hidden divide-y divide-[#1c2432]">
               {quickResults.map(({ eval: ev, demand }) => (
                 <button
                   key={ev.item.id}
                   onClick={() => navigateToEconomy({ itemId: ev.item.id, tab: 'compare' })}
-                  className="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-[#1a202b] text-left transition-colors"
+                  className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-[#1a2232] text-left transition-colors"
                 >
                   <ItemTile item={ev.item} size="sm" firBadge={demand?.verdict === 'KEEP_FIR'} />
                   <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-[#e6e2d6] truncate">{ev.item.name}</div>
-                    <div className="text-[10px] text-[#9aa2b1]">
-                      Sell: <span className="text-[#d2af78] font-bold">{ev.recommendedAction}</span>{' '}
+                    <div className="text-xs font-semibold text-[#ebe7dc] truncate">{ev.item.name}</div>
+                    <div className="text-[11px] text-[#98a2b3]">
+                      Sell: <span className="text-[#e5a95c] font-semibold">{ev.recommendedAction}</span>{' '}
                       <span className="font-mono-num">{formatRubles(ev.effectiveSellValue)}</span> ·{' '}
                       <span className="font-mono-num">{formatRubles(ev.effectivePerSlot)}/slot</span>
                     </div>
                   </div>
                   {demand && demand.remainingNeeded > 0 ? (
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
                         demand.verdict === 'KEEP_FIR'
                           ? 'bg-amber-500/20 text-amber-300'
                           : 'bg-sky-500/20 text-sky-300'
@@ -191,7 +191,7 @@ export function DashboardView() {
                       {demand.verdict === 'KEEP_FIR' ? 'KEEP FIR' : 'KEEP'} ×{demand.remainingNeeded}
                     </span>
                   ) : (
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 shrink-0">
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-300 shrink-0">
                       SELL
                     </span>
                   )}
@@ -203,57 +203,57 @@ export function DashboardView() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <button
           onClick={() => setActiveView('quests')}
-          className="tactical-card tactical-card-interactive text-left rounded-lg border border-[#1f2632] p-4 group"
+          className="tactical-card tactical-card-interactive text-left rounded-xl border border-[#1e2636] p-5 group"
         >
-          <div className="flex items-center justify-between text-[#9aa2b1]">
-            <span className="text-[10px] font-bold uppercase tracking-[0.14em]">Active Quests</span>
-            <ScrollText className="w-4 h-4 text-[#d2af78]" />
+          <div className="flex items-center justify-between text-[#8e98aa]">
+            <span className="text-xs font-medium">Active Quests</span>
+            <ScrollText className="w-4 h-4 text-[#e5a95c]" />
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-mono-num font-black text-[#f0ece0]">{stats.activeCount}</span>
-            <span className="text-xs text-[#656e7d]">{stats.completedCount} completed</span>
+          <div className="mt-2.5 flex items-baseline gap-2">
+            <span className="text-2xl font-mono-num font-bold text-[#f2ede0]">{stats.activeCount}</span>
+            <span className="text-xs text-[#667085]">{stats.completedCount} completed</span>
           </div>
-          <div className="mt-2 text-[11px] font-medium text-[#d2af78] flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-            Open Quest Helper <ArrowRight className="w-3 h-3" />
+          <div className="mt-2.5 text-xs font-medium text-[#e5a95c] flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+            Open Quests <ArrowRight className="w-3.5 h-3.5" />
           </div>
         </button>
 
-        <div className="tactical-card rounded-lg border border-[#1f2632] p-4">
-          <div className="flex items-center justify-between text-[#9aa2b1]">
-            <span className="text-[10px] font-bold uppercase tracking-[0.14em]">Kappa Progress</span>
-            <Sparkles className="w-4 h-4 text-[#d2af78]" />
+        <div className="tactical-card rounded-xl border border-[#1e2636] p-5">
+          <div className="flex items-center justify-between text-[#8e98aa]">
+            <span className="text-xs font-medium">Kappa Progress</span>
+            <Sparkles className="w-4 h-4 text-[#e5a95c]" />
           </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-mono-num font-black text-[#f0ece0]">
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <span className="text-2xl font-mono-num font-bold text-[#f2ede0]">
               {stats.kappaDone}
-              <span className="text-sm font-semibold text-[#656e7d]"> / {stats.kappaTotal}</span>
+              <span className="text-sm font-medium text-[#667085]"> / {stats.kappaTotal}</span>
             </span>
-            <span className="text-xs font-mono-num text-[#d2af78] font-bold">{kappaPct}%</span>
+            <span className="text-xs font-mono-num text-[#e5a95c] font-bold">{kappaPct}%</span>
           </div>
-          <div className="mt-2.5 h-1.5 rounded-full bg-[#090b0f] overflow-hidden border border-[#1f2632]">
+          <div className="mt-3 h-1.5 rounded-full bg-[#090b10] overflow-hidden border border-[#1e2636]">
             <div
-              className="h-full bg-gradient-to-r from-[#b89358] to-[#e8cb92] transition-all"
+              className="h-full bg-gradient-to-r from-[#c98b40] to-[#f0be7a] transition-all"
               style={{ width: `${kappaPct}%` }}
             />
           </div>
         </div>
 
-        <div className="tactical-card rounded-lg border border-[#1f2632] p-4">
-          <div className="flex items-center justify-between text-[#9aa2b1]">
-            <span className="text-[10px] font-bold uppercase tracking-[0.14em]">Lightkeeper</span>
+        <div className="tactical-card rounded-xl border border-[#1e2636] p-5">
+          <div className="flex items-center justify-between text-[#8e98aa]">
+            <span className="text-xs font-medium">Lightkeeper</span>
             <CheckCircle2 className="w-4 h-4 text-violet-400" />
           </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-mono-num font-black text-[#f0ece0]">
+          <div className="mt-2.5 flex items-baseline justify-between">
+            <span className="text-2xl font-mono-num font-bold text-[#f2ede0]">
               {stats.lkDone}
-              <span className="text-sm font-semibold text-[#656e7d]"> / {stats.lkTotal}</span>
+              <span className="text-sm font-medium text-[#667085]"> / {stats.lkTotal}</span>
             </span>
             <span className="text-xs font-mono-num text-violet-300 font-bold">{lkPct}%</span>
           </div>
-          <div className="mt-2.5 h-1.5 rounded-full bg-[#090b0f] overflow-hidden border border-[#1f2632]">
+          <div className="mt-3 h-1.5 rounded-full bg-[#090b10] overflow-hidden border border-[#1e2636]">
             <div
               className="h-full bg-gradient-to-r from-violet-600 to-violet-400 transition-all"
               style={{ width: `${lkPct}%` }}
@@ -269,10 +269,10 @@ export function DashboardView() {
               setActiveView('maps');
             }
           }}
-          className="tactical-card tactical-card-interactive text-left rounded-lg border border-[#1f2632] p-4 group"
+          className="tactical-card tactical-card-interactive text-left rounded-xl border border-[#1e2636] p-5 group"
         >
-          <div className="flex items-center justify-between text-[#9aa2b1]">
-            <span className="text-[10px] font-bold uppercase tracking-[0.14em]">Live Map Pin</span>
+          <div className="flex items-center justify-between text-[#8e98aa]">
+            <span className="text-xs font-medium">Live Map Pin</span>
             <Camera className="w-4 h-4 text-emerald-400" />
           </div>
           {activePin ? (
@@ -287,7 +287,7 @@ export function DashboardView() {
             </>
           ) : (
             <>
-              <div className="mt-2 text-sm font-bold text-[#e6e2d6]">Ready for PrintScreen</div>
+              <div className="mt-2 text-sm font-bold text-[#e6e2d6]">Ready for EFT Screenshot</div>
               <div className="mt-1 text-[11px] text-[#9aa2b1] flex items-center gap-1">
                 <MapIcon className="w-3 h-3 text-[#d2af78]" /> Open Interactive Maps
               </div>

@@ -32,8 +32,8 @@ export interface FutureModuleSlot {
 export const CORE_MODULES: ActiveModuleDefinition[] = [
   {
     id: 'dashboard',
-    label: 'Command',
-    shortDesc: 'Tactical overview & quick intel',
+    label: 'Overview',
+    shortDesc: 'Overview & quick intel',
     icon: LayoutDashboard,
   },
   {
@@ -56,19 +56,19 @@ export const CORE_MODULES: ActiveModuleDefinition[] = [
   },
   {
     id: 'maps',
-    label: 'Locations',
+    label: 'Maps',
     shortDesc: 'Interactive maps, Raid Prep & Screenshot Pin',
     icon: MapIcon,
   },
   {
     id: 'quests',
     label: 'Quests',
-    shortDesc: 'Tracker, chains, Kappa & item checklists',
+    shortDesc: 'Side quests, Story, Operational & items',
     icon: ScrollText,
   },
   {
     id: 'settings',
-    label: 'Hideout & Config',
+    label: 'Hideout & Settings',
     shortDesc: 'Hideout levels, watcher & backups',
     icon: Settings2,
   },

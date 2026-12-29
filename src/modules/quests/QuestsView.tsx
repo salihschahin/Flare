@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
+  Camera,
   CheckCircle2,
+  ChevronDown,
+  Circle,
+  Clock,
   ExternalLink,
   GitBranch,
+  Info,
   KeyRound,
   ListChecks,
   MapPin,
@@ -11,16 +17,22 @@ import {
   RotateCcw,
   ScrollText,
   Search,
+  SlidersHorizontal,
   Star,
+  X,
 } from 'lucide-react';
 import { getBridge } from '../../services/bridge';
 import { ItemTile } from '../../components/ItemTile';
+import { PopoverMenu } from '../../components/PopoverMenu';
 import { useApp } from '../../state/AppContext';
 import { evaluateItemEconomy, formatRubles } from '../../utils/economyEngine';
 import { getCanonicalMapKey, getInteractiveMapConfig } from '../../utils/mapProjection';
 import { getUpstreamPrerequisites } from '../../utils/questEngine';
+import { OperationalTasksView } from './OperationalTasksView';
 import { QuestChainTree } from './QuestChainTree';
 import { QuestItemsChecklist } from './QuestItemsChecklist';
+import { QuestSyncModal, type QuestSyncTab } from './QuestSyncModal';
+import { StoryChaptersView } from './StoryChaptersView';
 
 type StatusFilter = 'active_ingame' | 'available' | 'pinned' | 'level_locked' | 'locked' | 'completed' | 'ALL';
 
@@ -30,6 +42,7 @@ export function QuestsView() {
     profile,
     taskStatuses,
     feeOptions,
+    lastLogSyncInfo,
     toggleTaskComplete,
     completeTaskWithPrereqs,
     toggleObjectiveComplete,
@@ -43,9 +56,14 @@ export function QuestsView() {
     clearQuestDeepLink,
   } = useApp();
 
-  const [subView, setSubView] = useState<'tracker' | 'checklist'>('tracker');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('available');
+  const [subView, setSubView] = useState<'tracker' | 'story' | 'operational' | 'checklist'>('tracker');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() =>
+    profile.activeTaskIds.length > 0 ? 'active_ingame' : 'available'
+  );
   const [syncingLogs, setSyncingLogs] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [syncModalTab, setSyncModalTab] = useState<QuestSyncTab>('screenshot');
+  const [dismissedCoverageHint, setDismissedCoverageHint] = useState(false);
   const [traderFilter, setTraderFilter] = useState<string>('ALL');
   const [mapFilter, setMapFilter] = useState<string>('ALL');
   const [kappaOnly, setKappaOnly] = useState(false);
@@ -85,8 +103,8 @@ export function QuestsView() {
       .filter((t) => {
         const st = taskStatuses[t.id];
         if (st === 'wrong_faction') return false;
-        if (statusFilter === 'active_ingame' && !profile.activeTaskIds.includes(t.id)) return false;
-        if (statusFilter === 'pinned' && !profile.pinnedTaskIds.includes(t.id)) return false;
+        if (statusFilter === 'active_ingame' && (st === 'completed' || !profile.activeTaskIds.includes(t.id))) return false;
+        if (statusFilter === 'pinned' && (st === 'completed' || !profile.pinnedTaskIds.includes(t.id))) return false;
         if (statusFilter !== 'ALL' && statusFilter !== 'pinned' && statusFilter !== 'active_ingame' && st !== statusFilter) return false;
         if (traderFilter !== 'ALL' && t.traderId !== traderFilter) return false;
         if (kappaOnly && !t.kappaRequired) return false;
@@ -112,9 +130,38 @@ export function QuestsView() {
   }, [bundle, taskStatuses, profile, statusFilter, traderFilter, mapFilter, kappaOnly, lkOnly, query]);
 
   const selectedTask = useMemo(() => {
-    if (selectedTaskId && tasksById.has(selectedTaskId)) return tasksById.get(selectedTaskId)!;
+    if (selectedTaskId && tasksById.has(selectedTaskId) && taskStatuses[selectedTaskId] !== 'wrong_faction') {
+      return tasksById.get(selectedTaskId)!;
+    }
     return filteredTasks[0] ?? null;
-  }, [selectedTaskId, tasksById, filteredTasks]);
+  }, [selectedTaskId, tasksById, taskStatuses, filteredTasks]);
+
+  const filterCounts = useMemo(() => {
+    const counts = {
+      active_ingame: 0,
+      available: 0,
+      pinned: 0,
+      level_locked: 0,
+      locked: 0,
+      completed: 0,
+      ALL: 0,
+    };
+    if (!bundle) return counts;
+    const activeSet = new Set(profile.activeTaskIds);
+    const pinnedSet = new Set(profile.pinnedTaskIds);
+    for (const t of bundle.tasks) {
+      const st = taskStatuses[t.id];
+      if (st === 'wrong_faction') continue;
+      counts.ALL += 1;
+      if (activeSet.has(t.id) && st !== 'completed') counts.active_ingame += 1;
+      if (pinnedSet.has(t.id) && st !== 'completed') counts.pinned += 1;
+      if (st === 'available') counts.available += 1;
+      else if (st === 'level_locked') counts.level_locked += 1;
+      else if (st === 'locked') counts.locked += 1;
+      else if (st === 'completed') counts.completed += 1;
+    }
+    return counts;
+  }, [bundle, taskStatuses, profile.activeTaskIds, profile.pinnedTaskIds]);
 
   if (!bundle) return null;
 
@@ -129,14 +176,74 @@ export function QuestsView() {
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="shrink-0 px-5 pt-4 pb-3 border-b border-[#1d232c] bg-[#0f1318] flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#d2af78]">
-            Progression & Unlock Graph
+      <div className="shrink-0 px-6 py-4 border-b border-[#1c2432] bg-[#0d1119] flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-5">
+          <h1 className="text-lg font-bold text-[#f2ede0] tracking-tight">Quests</h1>
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#090c12] border border-[#1e2636]">
+            <button
+              onClick={() => setSubView('tracker')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                subView === 'tracker' ? 'bg-[#e5a95c] text-[#090b10]' : 'text-[#8e98aa] hover:text-[#ebe7dc]'
+              }`}
+            >
+              <ScrollText className="w-3.5 h-3.5" /> Side Quests
+            </button>
+            <button
+              onClick={() => setSubView('story')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                subView === 'story' ? 'bg-[#e5a95c] text-[#090b10]' : 'text-[#8e98aa] hover:text-[#ebe7dc]'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" /> Story
+              {Object.values(profile.storyChapters ?? {}).filter((s) => s.status !== 'not_started')
+                .length > 0 && (
+                <span className="px-1.5 rounded-full bg-black/25 text-[10px] font-mono-num">
+                  {
+                    Object.values(profile.storyChapters ?? {}).filter(
+                      (s) => s.status !== 'not_started'
+                    ).length
+                  }
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setSubView('operational')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                subView === 'operational'
+                  ? 'bg-[#e5a95c] text-[#090b10]'
+                  : 'text-[#8e98aa] hover:text-[#ebe7dc]'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" /> Daily / Weekly
+              {(profile.operationalTasks ?? []).filter((t) => t.status === 'active').length > 0 && (
+                <span className="px-1.5 rounded-full bg-black/25 text-[10px] font-mono-num">
+                  {(profile.operationalTasks ?? []).filter((t) => t.status === 'active').length}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setSubView('checklist')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                subView === 'checklist' ? 'bg-[#e5a95c] text-[#090b10]' : 'text-[#8e98aa] hover:text-[#ebe7dc]'
+              }`}
+            >
+              <ListChecks className="w-3.5 h-3.5" /> Items & Keys
+            </button>
           </div>
-          <h1 className="text-lg font-bold text-[#e6e2d6] tracking-tight">Quest Helper</h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setSyncModalTab('screenshot');
+              setSyncModalOpen(true);
+            }}
+            className="h-9 px-3.5 rounded-lg bg-[#e5a95c] hover:bg-[#f0be7a] text-[#090b10] text-xs font-bold flex items-center gap-2 transition-colors"
+            title="Scan your EFT Tasks screen, bulk mark past completed quests, or import logs / JSON"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>Sync &amp; Scan</span>
+          </button>
           <button
             onClick={async () => {
               setSyncingLogs(true);
@@ -147,35 +254,77 @@ export function QuestsView() {
               }
             }}
             disabled={syncingLogs}
-            className="h-8 px-3 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
-            title="Scan EFT notification logs to auto-detect accepted and completed quests"
+            className="h-9 w-9 rounded-lg bg-[#151b26] hover:bg-[#1d2536] border border-[#263144] text-emerald-300 flex items-center justify-center transition-colors disabled:opacity-50"
+            title="Sync EFT notification logs"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncingLogs ? 'animate-spin' : ''}`} />
-            Sync EFT Logs
+            <RefreshCw className={`w-4 h-4 ${syncingLogs ? 'animate-spin' : ''}`} />
           </button>
-          <div className="flex items-center gap-1 p-1 rounded-md bg-[#0b0d10] border border-[#1d232c]">
-            <button
-              onClick={() => setSubView('tracker')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 ${
-                subView === 'tracker' ? 'bg-[#d2af78] text-[#0b0d10]' : 'text-[#9aa2b1] hover:text-[#e6e2d6]'
-              }`}
-            >
-              <ScrollText className="w-3.5 h-3.5" /> Quest Tracker
-            </button>
-            <button
-              onClick={() => setSubView('checklist')}
-              className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 ${
-                subView === 'checklist' ? 'bg-[#d2af78] text-[#0b0d10]' : 'text-[#9aa2b1] hover:text-[#e6e2d6]'
-              }`}
-            >
-              <ListChecks className="w-3.5 h-3.5" /> Items & Keys Checklist
-            </button>
-          </div>
         </div>
       </div>
 
-      {subView === 'checklist' ? (
-        <div className="flex-1 overflow-hidden">
+      {/* Compact Log Coverage Banner */}
+      {!dismissedCoverageHint && lastLogSyncInfo?.earliestSessionDate && (
+        <div className="shrink-0 px-6 py-2 border-b border-[#1c2432] bg-[#10151f] flex flex-wrap items-center justify-between gap-2 text-xs text-[#8e98aa]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Info className="w-3.5 h-3.5 text-[#e5a95c] shrink-0" />
+            <span>
+              Logs cover sessions since{' '}
+              <span className="font-mono-num text-[#ebe7dc] font-semibold">
+                {lastLogSyncInfo.earliestSessionDate}
+              </span>{' '}
+              ({lastLogSyncInfo.sessionsScanned} session
+              {lastLogSyncInfo.sessionsScanned === 1 ? '' : 's'}). Missing earlier quests?
+            </span>
+            <button
+              onClick={() => {
+                setSyncModalTab('screenshot');
+                setSyncModalOpen(true);
+              }}
+              className="text-[#e5a95c] hover:underline font-semibold shrink-0"
+            >
+              Scan Tasks
+            </button>
+            <span className="text-[#293345]">·</span>
+            <button
+              onClick={() => {
+                setSyncModalTab('catchup');
+                setSyncModalOpen(true);
+              }}
+              className="text-[#e5a95c] hover:underline font-semibold shrink-0"
+            >
+              Quick Catch-Up
+            </button>
+          </div>
+          <button
+            onClick={() => setDismissedCoverageHint(true)}
+            className="text-[#667085] hover:text-[#ebe7dc] p-1 rounded"
+            title="Dismiss"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {subView === 'story' ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <StoryChaptersView
+            onOpenScanner={() => {
+              setSyncModalTab('screenshot');
+              setSyncModalOpen(true);
+            }}
+          />
+        </div>
+      ) : subView === 'operational' ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          <OperationalTasksView
+            onOpenScanner={() => {
+              setSyncModalTab('screenshot');
+              setSyncModalOpen(true);
+            }}
+          />
+        </div>
+      ) : subView === 'checklist' ? (
+        <div className="flex-1 min-h-0 overflow-hidden">
           <QuestItemsChecklist
             onSelectTask={(taskId) => {
               setSelectedTaskId(taskId);
@@ -185,41 +334,185 @@ export function QuestsView() {
           />
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
           {/* Left: Filterable Task List */}
-          <div className="lg:col-span-5 xl:col-span-4 border-r border-[#1d232c] flex flex-col overflow-hidden bg-[#0e1116]">
-            <div className="shrink-0 p-3 border-b border-[#1d232c] space-y-2.5">
-              <div className="flex items-center gap-2 h-8 px-2.5 rounded bg-[#13171d] border border-[#2d3542]">
-                <Search className="w-3.5 h-3.5 text-[#d2af78]" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search quest name or objective..."
-                  className="w-full bg-transparent text-xs text-[#e6e2d6] placeholder-[#656e7d] outline-none"
-                />
+          <div className="lg:col-span-5 xl:col-span-4 min-h-0 border-r border-[#1c2432] flex flex-col overflow-hidden bg-[#0c1017]">
+            <div className="shrink-0 p-4 border-b border-[#1c2432] space-y-3">
+              <div className="flex items-center gap-2">
+                <div className="flex-1 flex items-center gap-2 h-9 px-3 rounded-lg bg-[#121722] border border-[#242e40] focus-within:border-[#e5a95c]/50 transition-colors">
+                  <Search className="w-3.5 h-3.5 text-[#e5a95c] shrink-0" />
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search quests or objectives..."
+                    className="w-full bg-transparent text-xs text-[#ebe7dc] placeholder-[#667085] outline-none"
+                  />
+                  {query && (
+                    <button onClick={() => setQuery('')} className="text-[#667085] hover:text-[#ebe7dc]">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {(() => {
+                  const secondaryActiveCount =
+                    (traderFilter !== 'ALL' ? 1 : 0) +
+                    (mapFilter !== 'ALL' ? 1 : 0) +
+                    (kappaOnly ? 1 : 0) +
+                    (lkOnly ? 1 : 0) +
+                    (['pinned', 'level_locked', 'locked'].includes(statusFilter) ? 1 : 0);
+                  return (
+                    <PopoverMenu
+                      align="right"
+                      widthClass="w-72"
+                      trigger={({ open, toggle }) => (
+                        <button
+                          onClick={toggle}
+                          className={`h-9 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 shrink-0 transition-colors ${
+                            open || secondaryActiveCount > 0
+                              ? 'bg-[#e5a95c]/14 border-[#e5a95c]/45 text-[#f0be7a]'
+                              : 'bg-[#121722] hover:bg-[#192030] border-[#242e40] text-[#cbd5e1]'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>Filters</span>
+                          {secondaryActiveCount > 0 && (
+                            <span className="px-1.5 py-0.2 rounded-full bg-[#e5a95c] text-[#090b10] text-[10px] font-bold font-mono-num">
+                              {secondaryActiveCount}
+                            </span>
+                          )}
+                          <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+                        </button>
+                      )}
+                    >
+                      {({ close }) => (
+                        <div className="p-4 space-y-3.5">
+                          <div className="space-y-1.5">
+                            <div className="text-[11px] font-semibold text-[#98a2b3]">More Statuses</div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(
+                                [
+                                  ['pinned', `★ Pinned (${filterCounts.pinned})`],
+                                  ['level_locked', `Level Lock (${filterCounts.level_locked})`],
+                                  ['locked', `Locked (${filterCounts.locked})`],
+                                ] as Array<[StatusFilter, string]>
+                              ).map(([id, label]) => (
+                                <button
+                                  key={id}
+                                  onClick={() => setStatusFilter(id)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                                    statusFilter === id
+                                      ? 'bg-[#e5a95c]/18 border-[#e5a95c]/55 text-[#f0be7a]'
+                                      : 'bg-[#0b0e14] border-[#242e40] text-[#98a2b3] hover:text-[#ebe7dc]'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <label className="text-[11px] text-[#8e98aa]">Trader</label>
+                              <select
+                                value={traderFilter}
+                                onChange={(e) => setTraderFilter(e.target.value)}
+                                className="w-full h-8 px-2 rounded-lg bg-[#0b0e14] border border-[#242e40] text-xs text-[#ebe7dc]"
+                              >
+                                <option value="ALL">All Traders</option>
+                                {questTraders.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[11px] text-[#8e98aa]">Map</label>
+                              <select
+                                value={mapFilter}
+                                onChange={(e) => setMapFilter(e.target.value)}
+                                className="w-full h-8 px-2 rounded-lg bg-[#0b0e14] border border-[#242e40] text-xs text-[#ebe7dc]"
+                              >
+                                <option value="ALL">All Maps</option>
+                                {questMaps.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => setKappaOnly((k) => !k)}
+                              className={`flex-1 h-8 rounded-lg text-xs font-semibold border transition-colors ${
+                                kappaOnly
+                                  ? 'bg-[#e5a95c]/18 border-[#e5a95c]/55 text-[#f0be7a]'
+                                  : 'bg-[#0b0e14] border-[#242e40] text-[#8e98aa] hover:text-[#ebe7dc]'
+                              }`}
+                            >
+                              Kappa Only
+                            </button>
+                            <button
+                              onClick={() => setLkOnly((l) => !l)}
+                              className={`flex-1 h-8 rounded-lg text-xs font-semibold border transition-colors ${
+                                lkOnly
+                                  ? 'bg-violet-500/20 border-violet-500/55 text-violet-300'
+                                  : 'bg-[#0b0e14] border-[#242e40] text-[#8e98aa] hover:text-[#ebe7dc]'
+                              }`}
+                            >
+                              Lightkeeper
+                            </button>
+                          </div>
+
+                          {secondaryActiveCount > 0 && (
+                            <div className="pt-2 border-t border-[#1e2636] flex justify-end">
+                              <button
+                                onClick={() => {
+                                  setTraderFilter('ALL');
+                                  setMapFilter('ALL');
+                                  setKappaOnly(false);
+                                  setLkOnly(false);
+                                  if (['pinned', 'level_locked', 'locked'].includes(statusFilter)) {
+                                    setStatusFilter('available');
+                                  }
+                                  close();
+                                }}
+                                className="text-xs text-[#e5a95c] hover:underline font-medium"
+                              >
+                                Reset Filters
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </PopoverMenu>
+                  );
+                })()}
               </div>
 
-              <div className="flex flex-wrap gap-1">
+              {/* Clean 4-item Primary Status Strip */}
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#090c12] border border-[#1e2636]">
                 {(
                   [
-                    ['active_ingame', `Active In-Game (${profile.activeTaskIds.length})`],
-                    ['available', 'Unlocked'],
-                    ['pinned', '★ Pinned'],
-                    ['level_locked', 'Level Lock'],
-                    ['locked', 'Locked'],
-                    ['completed', 'Done'],
-                    ['ALL', 'All'],
+                    ['active_ingame', `Active (${filterCounts.active_ingame})`],
+                    ['available', `Unlocked (${filterCounts.available})`],
+                    ['completed', `Done (${filterCounts.completed})`],
+                    ['ALL', `All (${filterCounts.ALL})`],
                   ] as Array<[StatusFilter, string]>
                 ).map(([id, label]) => (
                   <button
                     key={id}
                     onClick={() => setStatusFilter(id)}
-                    className={`px-2 py-1 rounded text-[10px] font-semibold border ${
+                    className={`py-1.5 px-1 rounded-md text-[11px] font-semibold truncate transition-colors ${
                       statusFilter === id
                         ? id === 'active_ingame'
-                          ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
-                          : 'bg-[#d2af78]/20 border-[#d2af78]/60 text-[#d2af78]'
-                        : 'bg-[#13171d] border-[#1d232c] text-[#9aa2b1]'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-[#1e2738] text-[#f0be7a]'
+                        : 'text-[#8a94a6] hover:text-[#ebe7dc]'
                     }`}
                   >
                     {label}
@@ -227,68 +520,109 @@ export function QuestsView() {
                 ))}
               </div>
 
-              <div className="flex flex-wrap gap-1.5 items-center">
-                <select
-                  value={traderFilter}
-                  onChange={(e) => setTraderFilter(e.target.value)}
-                  className="h-7 px-2 rounded bg-[#13171d] border border-[#2d3542] text-[11px] text-[#e6e2d6] flex-1"
-                >
-                  <option value="ALL">All Traders</option>
-                  {questTraders.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={mapFilter}
-                  onChange={(e) => setMapFilter(e.target.value)}
-                  className="h-7 px-2 rounded bg-[#13171d] border border-[#2d3542] text-[11px] text-[#e6e2d6] flex-1"
-                >
-                  <option value="ALL">All Maps</option>
-                  {questMaps.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  onClick={() => setKappaOnly((k) => !k)}
-                  className={`h-7 px-2 rounded text-[10px] font-bold border ${
-                    kappaOnly
-                      ? 'bg-[#d2af78]/20 border-[#d2af78]/60 text-[#d2af78]'
-                      : 'bg-[#13171d] border-[#1d232c] text-[#656e7d]'
-                  }`}
-                >
-                  Kappa
-                </button>
-                <button
-                  onClick={() => setLkOnly((l) => !l)}
-                  className={`h-7 px-2 rounded text-[10px] font-bold border ${
-                    lkOnly
-                      ? 'bg-violet-500/20 border-violet-500/60 text-violet-300'
-                      : 'bg-[#13171d] border-[#1d232c] text-[#656e7d]'
-                  }`}
-                >
-                  LK
-                </button>
-              </div>
+              {/* Active Secondary Filter Chips */}
+              {(traderFilter !== 'ALL' ||
+                mapFilter !== 'ALL' ||
+                kappaOnly ||
+                lkOnly ||
+                ['pinned', 'level_locked', 'locked'].includes(statusFilter)) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {['pinned', 'level_locked', 'locked'].includes(statusFilter) && (
+                    <button
+                      onClick={() => setStatusFilter('available')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#e5a95c]/15 border border-[#e5a95c]/40 text-[#f0be7a] text-[10.5px] font-medium"
+                    >
+                      <span>
+                        {statusFilter === 'pinned'
+                          ? '★ Pinned'
+                          : statusFilter === 'level_locked'
+                            ? 'Level Lock'
+                            : 'Locked'}
+                      </span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {traderFilter !== 'ALL' && (
+                    <button
+                      onClick={() => setTraderFilter('ALL')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1a2232] border border-[#2b374d] text-[#ebe7dc] text-[10.5px] font-medium"
+                    >
+                      <span>{bundle.traders[traderFilter]?.name ?? 'Trader'}</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {mapFilter !== 'ALL' && (
+                    <button
+                      onClick={() => setMapFilter('ALL')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#1a2232] border border-[#2b374d] text-[#ebe7dc] text-[10.5px] font-medium"
+                    >
+                      <span>{mapsById.get(mapFilter)?.name ?? 'Map'}</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {kappaOnly && (
+                    <button
+                      onClick={() => setKappaOnly(false)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#e5a95c]/15 border border-[#e5a95c]/40 text-[#f0be7a] text-[10.5px] font-medium"
+                    >
+                      <span>Kappa</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {lkOnly && (
+                    <button
+                      onClick={() => setLkOnly(false)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-500/18 border border-violet-500/45 text-violet-300 text-[10.5px] font-medium"
+                    >
+                      <span>Lightkeeper</span>
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-[#1d232c]/60">
+            <div className="flex-1 overflow-y-auto divide-y divide-[#18202d]">
               {filteredTasks.map((t) => {
                 const st = taskStatuses[t.id];
                 const trader = bundle.traders[t.traderId];
                 const isSelected = selectedTask?.id === t.id;
                 const isPinned = profile.pinnedTaskIds.includes(t.id);
                 return (
-                  <button
+                  <div
                     key={t.id}
                     onClick={() => setSelectedTaskId(t.id)}
-                    className={`w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left transition-colors ${
-                      isSelected ? 'bg-[#d2af78]/12' : 'hover:bg-[#13171d]'
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedTaskId(t.id);
+                      }
+                    }}
+                    className={`w-full px-4 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                      isSelected ? 'bg-[#e5a95c]/12' : 'hover:bg-[#131926]'
                     }`}
                   >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleTaskComplete(t.id);
+                      }}
+                      title={st === 'completed' ? 'Undo completed' : 'Quick mark completed'}
+                      className={`shrink-0 p-0.5 rounded-full transition-colors ${
+                        st === 'completed'
+                          ? 'text-emerald-400 hover:text-emerald-300'
+                          : 'text-[#475569] hover:text-emerald-400'
+                      }`}
+                    >
+                      {st === 'completed' ? (
+                        <CheckCircle2 className="w-4 h-4" />
+                      ) : (
+                        <Circle className="w-4 h-4" />
+                      )}
+                    </button>
                     {trader?.imageLink && (
                       <img
                         src={trader.imageLink}
@@ -317,9 +651,9 @@ export function QuestsView() {
                     </div>
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       <div className="flex gap-1">
-                        {profile.activeTaskIds.includes(t.id) && (
+                        {profile.activeTaskIds.includes(t.id) && st !== 'completed' && (
                           <span className="px-1 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300">
-                            LIVE
+                            IN-GAME
                           </span>
                         )}
                         {t.kappaRequired && (
@@ -347,13 +681,13 @@ export function QuestsView() {
                         {st === 'completed'
                           ? 'Done'
                           : st === 'available'
-                            ? 'Active'
+                            ? 'Unlocked'
                             : st === 'level_locked'
                               ? `Lvl ${t.minPlayerLevel}`
                               : 'Locked'}
                       </span>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
               {filteredTasks.length === 0 && (
@@ -365,38 +699,38 @@ export function QuestsView() {
           </div>
 
           {/* Right: Quest Detail & Unlock Tree */}
-          <div className="lg:col-span-7 xl:col-span-8 overflow-y-auto p-5 space-y-4 bg-[#0b0d10]">
+          <div className="lg:col-span-7 xl:col-span-8 min-h-0 overflow-y-auto p-6 space-y-5 bg-[#090c12]">
             {selectedTask ? (
               <>
                 {/* Top Card */}
-                <div className="rounded-lg bg-[#13171d] border border-[#1d232c] p-4 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
+                <div className="rounded-xl bg-[#111622] border border-[#1e2636] p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="flex items-start gap-3.5">
                       {bundle.traders[selectedTask.traderId]?.imageLink && (
                         <img
                           src={bundle.traders[selectedTask.traderId].imageLink}
                           alt=""
-                          className="w-12 h-12 rounded-full object-cover border border-[#2d3542]"
+                          className="w-12 h-12 rounded-full object-cover border border-[#2a3447]"
                         />
                       )}
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h2 className="text-lg font-bold text-[#e6e2d6]">{selectedTask.name}</h2>
+                          <h2 className="text-lg font-bold text-[#f2ede0]">{selectedTask.name}</h2>
                           {selectedTask.kappaRequired && (
-                            <span className="px-1.5 py-0.5 rounded bg-[#d2af78]/20 text-[#d2af78] text-[10px] font-bold">
-                              Kappa Required
+                            <span className="px-2 py-0.5 rounded-md bg-[#e5a95c]/16 text-[#f0be7a] text-[10px] font-semibold">
+                              Kappa
                             </span>
                           )}
                           {selectedTask.lightkeeperRequired && (
-                            <span className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[10px] font-bold">
+                            <span className="px-2 py-0.5 rounded-md bg-violet-500/18 text-violet-300 text-[10px] font-semibold">
                               Lightkeeper
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-[#9aa2b1] mt-0.5">
+                        <div className="text-xs text-[#98a2b3] mt-1">
                           {bundle.traders[selectedTask.traderId]?.name ?? 'Trader'} · Min Level{' '}
                           {selectedTask.minPlayerLevel} ·{' '}
-                          <span className="font-mono-num text-[#d2af78]">
+                          <span className="font-mono-num text-[#e5a95c]">
                             +{selectedTask.experience.toLocaleString()} XP
                           </span>
                           {selectedTask.mapId && mapsById.get(selectedTask.mapId) && (
@@ -407,43 +741,12 @@ export function QuestsView() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {selectedStatus !== 'completed' && (
-                        <button
-                          onClick={() => toggleActiveTask(selectedTask.id)}
-                          className={`h-8 px-2.5 rounded border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
-                            profile.activeTaskIds.includes(selectedTask.id)
-                              ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
-                              : 'bg-[#1a2029] border-[#2d3542] text-[#9aa2b1] hover:text-[#e6e2d6]'
-                          }`}
-                          title="Mark as accepted/active in-game so it appears on Live Raid & Locations maps"
-                        >
-                          <Radio className="w-3.5 h-3.5" />
-                          {profile.activeTaskIds.includes(selectedTask.id) ? 'Active In-Game' : 'Accept Quest'}
-                        </button>
-                      )}
-
-                      <button
-                        onClick={() => togglePinTask(selectedTask.id)}
-                        className={`h-8 px-2.5 rounded border text-xs font-semibold flex items-center gap-1.5 ${
-                          profile.pinnedTaskIds.includes(selectedTask.id)
-                            ? 'bg-[#d2af78]/20 border-[#d2af78] text-[#d2af78]'
-                            : 'bg-[#1a2029] border-[#2d3542] text-[#9aa2b1] hover:text-[#e6e2d6]'
-                        }`}
-                      >
-                        <Star
-                          className={`w-3.5 h-3.5 ${
-                            profile.pinnedTaskIds.includes(selectedTask.id) ? 'fill-[#d2af78]' : ''
-                          }`}
-                        />
-                        Pin
-                      </button>
-
                       <button
                         onClick={() => toggleTaskComplete(selectedTask.id)}
-                        className={`h-8 px-3 rounded text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                        className={`h-9 px-3.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
                           selectedStatus === 'completed'
-                            ? 'bg-[#1a2029] border border-[#2d3542] text-[#e6e2d6] hover:bg-[#252d3a]'
-                            : 'bg-emerald-500 text-[#0b0d10] hover:bg-emerald-400'
+                            ? 'bg-[#1a2232] border border-[#2a3447] text-[#ebe7dc] hover:bg-[#232d42]'
+                            : 'bg-emerald-500 text-[#090b10] hover:bg-emerald-400'
                         }`}
                       >
                         {selectedStatus === 'completed' ? (
@@ -457,22 +760,54 @@ export function QuestsView() {
                         )}
                       </button>
 
+                      {selectedStatus !== 'completed' && (
+                        <button
+                          onClick={() => toggleActiveTask(selectedTask.id)}
+                          className={`h-9 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                            profile.activeTaskIds.includes(selectedTask.id)
+                              ? 'bg-emerald-500/16 border-emerald-500/50 text-emerald-300'
+                              : 'bg-[#151b26] border-[#263144] text-[#98a2b3] hover:text-[#ebe7dc]'
+                          }`}
+                          title="Mark as accepted/active in-game so it appears on Live Raid & Maps"
+                        >
+                          <Radio className="w-3.5 h-3.5" />
+                          {profile.activeTaskIds.includes(selectedTask.id) ? 'Active In-Game' : 'Accept'}
+                        </button>
+                      )}
+
                       {selectedStatus !== 'completed' && upstreamCount > 0 && (
                         <button
                           onClick={() => completeTaskWithPrereqs(selectedTask.id)}
-                          className="h-8 px-2.5 rounded bg-[#d2af78]/15 hover:bg-[#d2af78]/25 border border-[#d2af78]/40 text-[#d2af78] text-xs font-semibold flex items-center gap-1.5"
+                          className="h-9 px-3 rounded-lg bg-[#e5a95c]/14 hover:bg-[#e5a95c]/22 border border-[#e5a95c]/40 text-[#f0be7a] text-xs font-semibold flex items-center gap-1.5"
                           title="Marks this quest and every incomplete prerequisite quest as completed"
                         >
-                          <GitBranch className="w-3.5 h-3.5" /> Complete + {upstreamCount} Prereqs
+                          <GitBranch className="w-3.5 h-3.5" /> + {upstreamCount} Prereqs
                         </button>
                       )}
+
+                      <button
+                        onClick={() => togglePinTask(selectedTask.id)}
+                        title={profile.pinnedTaskIds.includes(selectedTask.id) ? 'Unpin quest' : 'Pin quest'}
+                        className={`h-9 w-9 rounded-lg border flex items-center justify-center transition-colors ${
+                          profile.pinnedTaskIds.includes(selectedTask.id)
+                            ? 'bg-[#e5a95c]/18 border-[#e5a95c]/60 text-[#e5a95c]'
+                            : 'bg-[#151b26] border-[#263144] text-[#98a2b3] hover:text-[#ebe7dc]'
+                        }`}
+                      >
+                        <Star
+                          className={`w-4 h-4 ${
+                            profile.pinnedTaskIds.includes(selectedTask.id) ? 'fill-[#e5a95c]' : ''
+                          }`}
+                        />
+                      </button>
 
                       {selectedTask.wikiLink && (
                         <button
                           onClick={() => getBridge().openExternal(selectedTask.wikiLink!)}
-                          className="h-8 px-2.5 rounded bg-[#1a2029] hover:bg-[#252d3a] border border-[#2d3542] text-xs text-[#9aa2b1] hover:text-[#e6e2d6] flex items-center gap-1"
+                          title="Open on Tarkov Wiki"
+                          className="h-9 w-9 rounded-lg bg-[#151b26] hover:bg-[#1e2636] border border-[#263144] text-[#98a2b3] hover:text-[#ebe7dc] flex items-center justify-center"
                         >
-                          Wiki <ExternalLink className="w-3 h-3" />
+                          <ExternalLink className="w-4 h-4" />
                         </button>
                       )}
                     </div>
@@ -680,6 +1015,12 @@ export function QuestsView() {
           </div>
         </div>
       )}
+
+      <QuestSyncModal
+        open={syncModalOpen}
+        initialTab={syncModalTab}
+        onClose={() => setSyncModalOpen(false)}
+      />
     </div>
   );
 }

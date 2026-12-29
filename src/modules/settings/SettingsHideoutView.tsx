@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { getBridge } from '../../services/bridge';
 import { useApp } from '../../state/AppContext';
-import { FUTURE_MODULE_SLOTS } from '../registry';
 
 export function SettingsHideoutView() {
   const {
@@ -100,18 +99,20 @@ export function SettingsHideoutView() {
   };
 
   return (
-    <div className="h-full overflow-y-auto p-5 space-y-6 max-w-[1380px] mx-auto">
-      <div>
-        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#d2af78]">
-          {gameMode === 'pve' ? 'PvE Profile & App Configuration' : 'PvP Profile & App Configuration'}
+    <div className="h-full overflow-y-auto p-7 space-y-7 max-w-[1380px] mx-auto">
+      <div className="flex items-baseline justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-[#f2ede0] tracking-tight">Hideout &amp; Settings</h1>
+          <p className="text-xs text-[#8e98aa] mt-1">
+            {gameMode === 'pve' ? 'PvE' : 'PvP'} profile, station levels, watchers, and backups
+          </p>
         </div>
-        <h1 className="text-xl font-bold text-[#e6e2d6] tracking-tight">Hideout & Settings</h1>
       </div>
 
       {/* Player Faction, Hideout Mgmt & Traders */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <section className="rounded-lg bg-[#13171d] border border-[#1d232c] p-4 space-y-4">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#d2af78] flex items-center gap-2">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <section className="rounded-xl bg-[#111622] border border-[#1e2636] p-5 space-y-4">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#e5a95c] flex items-center gap-2">
             <Users className="w-4 h-4" /> PMC Profile ({gameMode === 'pve' ? 'PvE' : 'PvP'})
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -221,8 +222,16 @@ export function SettingsHideoutView() {
               <Camera className="w-4 h-4" /> EFT Screenshot Position Watcher
             </h2>
             <p className="text-[11px] text-[#9aa2b1]">
-              Watches your local Escape from Tarkov screenshots folder. Press <kbd className="px-1 py-0.5 rounded bg-[#0b0d10] border border-[#2d3542] text-[#e6e2d6]">PrintScreen</kbd> in raid to drop your live position & heading pin on the map (100% ToS-safe).
+              Watches your local Escape from Tarkov screenshots folder. Press your in-game{' '}
+              <span className="text-[#ebe7dc] font-semibold">EFT Screenshot key</span> in raid to drop your live position &amp; heading pin on the map (100% ToS-safe).
             </p>
+            <div className="rounded-lg bg-[#e5a95c]/10 border border-[#e5a95c]/30 px-3 py-2 text-[11px] text-[#d8cfc0] leading-relaxed">
+              <span className="font-semibold text-[#f0be7a]">Tip — Avoid Windows PrintScreen conflict:</span>{' '}
+              Windows often intercepts <kbd className="px-1 py-0.5 rounded bg-[#0b0e14] border border-[#2a3548] text-[#ebe7dc]">PrintScreen</kbd> for Snipping Tool. In Escape from Tarkov, open{' '}
+              <span className="font-semibold text-[#ebe7dc]">Settings → Controls → Make Screenshot</span> and rebind it to another key (such as{' '}
+              <kbd className="px-1 py-0.5 rounded bg-[#0b0e14] border border-[#2a3548] text-[#ebe7dc]">F12</kbd> or{' '}
+              <kbd className="px-1 py-0.5 rounded bg-[#0b0e14] border border-[#2a3548] text-[#ebe7dc]">Scroll Lock</kbd>) so screenshots save cleanly for Flare.
+            </div>
             <div className="rounded bg-[#0b0d10] border border-[#1d232c] px-3 py-2 text-[11px] font-mono-num text-[#e6e2d6] break-all">
               {watcherStatus?.directory ?? 'Not configured'}
             </div>
@@ -357,37 +366,37 @@ export function SettingsHideoutView() {
       </div>
 
       {/* Hideout Station Levels Grid */}
-      <section className="rounded-lg bg-[#13171d] border border-[#1d232c] p-4 space-y-3">
+      <section className="rounded-xl bg-[#111622] border border-[#1e2636] p-5 space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#d2af78] flex items-center gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-[#e5a95c] flex items-center gap-2">
             <Home className="w-4 h-4" /> Hideout Station Levels
           </h2>
-          <span className="text-[11px] text-[#9aa2b1]">
-            Automatically updates Keep-or-Sell items, unlocked crafts, and Intelligence Center 3 Flea Fee discount.
+          <span className="text-xs text-[#8e98aa]">
+            Automatically updates Keep-or-Sell items, unlocked crafts, and Intelligence Center 3 Flea discount.
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {bundle.hideoutStations.map((station) => {
             const currentLvl = profile.hideoutLevels[station.id] ?? 0;
             const maxLvl = Math.max(...station.levels.map((l) => l.level), 1);
             return (
               <div
                 key={station.id}
-                className="rounded-md bg-[#0b0d10] border border-[#1d232c] p-2.5 flex flex-col gap-2"
+                className="rounded-xl bg-[#0b0e15] border border-[#1e2636] p-3 flex flex-col gap-2.5"
               >
                 <div className="flex items-center gap-2.5">
                   {station.imageLink && (
                     <img
                       src={station.imageLink}
                       alt=""
-                      className="w-8 h-8 object-contain rounded bg-[#13171d] p-0.5 shrink-0"
+                      className="w-8 h-8 object-contain rounded-lg bg-[#141a26] p-0.5 shrink-0"
                     />
                   )}
                   <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-[#e6e2d6] truncate">{station.name}</div>
-                    <div className="text-[10px] text-[#656e7d]">
-                      {currentLvl === 0 ? 'Not built' : `Built Level ${currentLvl} / ${maxLvl}`}
+                    <div className="text-xs font-semibold text-[#ebe7dc] truncate">{station.name}</div>
+                    <div className="text-[10.5px] text-[#667085]">
+                      {currentLvl === 0 ? 'Not built' : `Level ${currentLvl} / ${maxLvl}`}
                     </div>
                   </div>
                 </div>
@@ -396,50 +405,18 @@ export function SettingsHideoutView() {
                     <button
                       key={lvl}
                       onClick={() => setHideoutLevel(station.id, lvl)}
-                      className={`flex-1 py-1 rounded text-[10px] font-bold transition-colors ${
+                      className={`flex-1 py-1 rounded-md text-[10.5px] font-bold transition-colors ${
                         currentLvl === lvl
                           ? lvl === 0
-                            ? 'bg-[#2d3542] text-[#e6e2d6]'
-                            : 'bg-[#d2af78] text-[#0b0d10]'
-                          : 'bg-[#13171d] text-[#656e7d] hover:text-[#e6e2d6]'
+                            ? 'bg-[#283245] text-[#ebe7dc]'
+                            : 'bg-[#e5a95c] text-[#090b10]'
+                          : 'bg-[#141a26] text-[#667085] hover:text-[#ebe7dc]'
                       }`}
                     >
                       {lvl}
                     </button>
                   ))}
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Modular Expansion Architecture Preview */}
-      <section className="rounded-lg bg-[#13171d] border border-dashed border-[#2d3542] p-4 space-y-3">
-        <div>
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#9aa2b1]">
-            Ready-to-Build Expansion Slots
-          </h2>
-          <p className="text-[11px] text-[#656e7d] mt-0.5">
-            Registered in <code className="text-[#d2af78]">src/modules/registry.ts</code> — new tools plug directly into the sidebar and shared data/profile context.
-          </p>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {FUTURE_MODULE_SLOTS.map((slot) => {
-            const Icon = slot.icon;
-            return (
-              <div
-                key={slot.id}
-                className="rounded-md bg-[#0b0d10] border border-[#1d232c] p-3 space-y-1.5"
-              >
-                <div className="flex items-center justify-between">
-                  <Icon className="w-4 h-4 text-[#d2af78]/70" />
-                  <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#13171d] text-[#656e7d]">
-                    {slot.etaLabel}
-                  </span>
-                </div>
-                <div className="text-xs font-bold text-[#e6e2d6]">{slot.label}</div>
-                <div className="text-[10px] text-[#656e7d] leading-snug">{slot.description}</div>
               </div>
             );
           })}

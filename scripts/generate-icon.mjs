@@ -148,113 +148,97 @@ function renderIcon(size) {
 
           const pr = [0, 0, 0, 0];
 
-          // 1. Outer tactical rounded badge body (#0d1015 -> #181e27 gradient)
+          // 1. Outer obsidian rounded badge body (#0c0f16 -> #161d29 gradient)
           const dOuter = sdfRoundedRect(u, v, 0.9, 0.9, 0.24);
           if (dOuter <= 0.015) {
             const alpha = smoothstep(0.015, -0.01, dOuter);
             const grad = clamp((1 - v) * 0.5);
-            const vignette = clamp(1 - r * 0.42, 0.45, 1);
-            const baseR = (11 + grad * 13) * vignette;
-            const baseG = (14 + grad * 16) * vignette;
+            const vignette = clamp(1 - r * 0.38, 0.5, 1);
+            const baseR = (10 + grad * 13) * vignette;
+            const baseG = (13 + grad * 16) * vignette;
             const baseB = (20 + grad * 22) * vignette;
-            // Subtle warm brass sheen at top
-            const sheen = Math.max(0, 1 - Math.abs(v + 0.72) * 2.2) * 0.12;
-            const cR = baseR + 210 * sheen;
-            const cG = baseG + 175 * sheen;
-            const cB = baseB + 120 * sheen;
-            const dAlpha = alpha;
+
+            // Warm signal-flare radial ember glow behind center
+            const emberGlow = Math.exp(-r * r * 3.8) * 0.38;
+            let cR = baseR + 240 * emberGlow;
+            let cG = baseG + 148 * emberGlow;
+            let cB = baseB + 58 * emberGlow;
+
             pr[0] = cR;
             pr[1] = cG;
             pr[2] = cB;
-            pr[3] = dAlpha;
+            pr[3] = alpha;
 
-            // Inner chamfered gold accent frame
-            const dChamfer = sdfChamferedBox(u, v, 0.77, 0.28);
-            const borderThickness = size <= 24 ? 0.045 : 0.028;
+            // Inner chamfered warm flare-amber accent frame
+            const dChamfer = sdfChamferedBox(u, v, 0.78, 0.26);
+            const borderThickness = size <= 24 ? 0.045 : 0.025;
             if (Math.abs(dChamfer) <= borderThickness) {
               const ba = smoothstep(borderThickness, borderThickness * 0.35, Math.abs(dChamfer));
-              // Brushed brass-gold gradient (#b89358 -> #ead0a0)
-              const gMix = clamp((0.5 - v * 0.45) + u * 0.12);
-              const gR = 175 + gMix * 60;
-              const gG = 138 + gMix * 66;
-              const gB = 82 + gMix * 70;
+              const gMix = clamp((0.55 - v * 0.45) + u * 0.12);
+              const gR = 202 + gMix * 44;
+              const gG = 144 + gMix * 56;
+              const gB = 72 + gMix * 60;
               pr[0] = pr[0] * (1 - ba) + gR * ba;
               pr[1] = pr[1] * (1 - ba) + gG * ba;
               pr[2] = pr[2] * (1 - ba) + gB * ba;
             }
 
-            // Soft subtle inner ring glow behind reticle
-            const ringDist = Math.abs(r - 0.44);
-            const ringW = size <= 24 ? 0.048 : 0.026;
-            if (ringDist < ringW + 0.04) {
-              const glow = smoothstep(ringW + 0.04, 0, ringDist) * 0.18;
-              pr[0] = pr[0] * (1 - glow) + 210 * glow;
-              pr[1] = pr[1] * (1 - glow) + 175 * glow;
-              pr[2] = pr[2] * (1 - glow) + 120 * glow;
-            }
-
-            // Precision crosshair outer ring
+            // Crisp thin tactical beacon ring (r = 0.49)
+            const ringDist = Math.abs(r - 0.49);
+            const ringW = size <= 24 ? 0.036 : 0.019;
             if (ringDist <= ringW) {
-              const ra = smoothstep(ringW, ringW * 0.3, ringDist);
-              const gMix = clamp(0.6 - v * 0.35);
-              const gR = 195 + gMix * 42;
-              const gG = 158 + gMix * 48;
-              const gB = 98 + gMix * 52;
-              pr[0] = pr[0] * (1 - ra) + gR * ra;
-              pr[1] = pr[1] * (1 - ra) + gG * ra;
-              pr[2] = pr[2] * (1 - ra) + gB * ra;
+              const ra = smoothstep(ringW, ringW * 0.3, ringDist) * 0.72;
+              pr[0] = pr[0] * (1 - ra) + 229 * ra;
+              pr[1] = pr[1] * (1 - ra) + 169 * ra;
+              pr[2] = pr[2] * (1 - ra) + 92 * ra;
             }
 
-            // Secondary subtle hairline compass ring
-            const innerRingDist = Math.abs(r - 0.24);
-            const innerRingW = 0.011;
-            if (innerRingDist <= innerRingW && size >= 32) {
-              const irA = smoothstep(innerRingW, 0.002, innerRingDist) * 0.45;
-              pr[0] = pr[0] * (1 - irA) + 210 * irA;
-              pr[1] = pr[1] * (1 - irA) + 175 * irA;
-              pr[2] = pr[2] * (1 - irA) + 120 * irA;
+            // Shorter diagonal 45-deg spark rays
+            const du = Math.abs(u + v) * Math.SQRT1_2;
+            const dv = Math.abs(u - v) * Math.SQRT1_2;
+            const diagLen = 0.36;
+            const diagW = size <= 24 ? 0.055 : 0.042;
+            const diagShape = Math.min(
+              Math.max(du - diagW * (1 - clamp(dv / diagLen)), dv - diagLen),
+              Math.max(dv - diagW * (1 - clamp(du / diagLen)), du - diagLen)
+            );
+            if (diagShape <= 0.015) {
+              const da = smoothstep(0.015, -0.008, diagShape) * 0.85;
+              pr[0] = pr[0] * (1 - da) + 238 * da;
+              pr[1] = pr[1] * (1 - da) + 162 * da;
+              pr[2] = pr[2] * (1 - da) + 74 * da;
             }
 
-            // 4 precision crosshair ticks (N, E, S, W)
-            const tickHalfW = size <= 24 ? 0.045 : 0.026;
-            const inVertTick = Math.abs(u) <= tickHalfW && Math.abs(v) >= 0.18 && Math.abs(v) <= 0.61;
-            const inHorizTick = Math.abs(v) <= tickHalfW && Math.abs(u) >= 0.18 && Math.abs(u) <= 0.61;
-            if (inVertTick || inHorizTick) {
-              const dEdge = inVertTick
-                ? Math.min(tickHalfW - Math.abs(u), Math.abs(v) - 0.18, 0.61 - Math.abs(v))
-                : Math.min(tickHalfW - Math.abs(v), Math.abs(u) - 0.18, 0.61 - Math.abs(u));
-              const ta = smoothstep(0, 0.012, dEdge);
-              pr[0] = pr[0] * (1 - ta) + 232 * ta;
-              pr[1] = pr[1] * (1 - ta) + 202 * ta;
-              pr[2] = pr[2] * (1 - ta) + 146 * ta;
+            // Bold 4-point signal flare starburst (concave diamond rays N/S/E/W)
+            const ax = Math.abs(u);
+            const ay = Math.abs(v);
+            const rayLen = 0.64;
+            const baseWidth = size <= 24 ? 0.21 : 0.175;
+            const taperX = Math.pow(clamp(1 - ay / rayLen), 1.55) * baseWidth;
+            const taperY = Math.pow(clamp(1 - ax / rayLen), 1.55) * baseWidth;
+            const dVert = Math.max(ax - taperX, ay - rayLen);
+            const dHoriz = Math.max(ay - taperY, ax - rayLen);
+            const dStar = Math.min(dVert, dHoriz);
+
+            if (dStar <= 0.018) {
+              const sa = smoothstep(0.018, -0.01, dStar);
+              // Radiant gradient: bright warm core -> signal orange-amber -> golden tips
+              const coreMix = clamp(1 - r / 0.52);
+              const sR = 229 + coreMix * 26;
+              const sG = 158 + coreMix * 84;
+              const sB = 78 + coreMix * 136;
+              pr[0] = pr[0] * (1 - sa) + sR * sa;
+              pr[1] = pr[1] * (1 - sa) + sG * sa;
+              pr[2] = pr[2] * (1 - sa) + sB * sa;
             }
 
-            // Diagonal compass minor ticks (NE, NW, SE, SW)
-            if (size >= 48) {
-              const diag1 = Math.abs(u - v) * Math.SQRT1_2;
-              const diag2 = Math.abs(u + v) * Math.SQRT1_2;
-              const onDiag = (diag1 <= 0.014 || diag2 <= 0.014) && r >= 0.44 && r <= 0.55;
-              if (onDiag) {
-                const da = 0.65;
-                pr[0] = pr[0] * (1 - da) + 210 * da;
-                pr[1] = pr[1] * (1 - da) + 175 * da;
-                pr[2] = pr[2] * (1 - da) + 120 * da;
-              }
-            }
-
-            // Emerald tactical center dot with soft halo (#22c55e)
-            const dotR = size <= 24 ? 0.11 : 0.08;
-            if (r < dotR + 0.09) {
-              const halo = smoothstep(dotR + 0.09, dotR * 0.5, r) * 0.42;
-              pr[0] = pr[0] * (1 - halo) + 34 * halo;
-              pr[1] = pr[1] * (1 - halo) + 197 * halo;
-              pr[2] = pr[2] * (1 - halo) + 94 * halo;
-            }
-            if (r <= dotR) {
-              const dotA = smoothstep(dotR, dotR * 0.55, r);
-              pr[0] = pr[0] * (1 - dotA) + 52 * dotA;
-              pr[1] = pr[1] * (1 - dotA) + 225 * dotA;
-              pr[2] = pr[2] * (1 - dotA) + 122 * dotA;
+            // Hot luminous flare center core
+            const coreR = size <= 24 ? 0.14 : 0.115;
+            if (r <= coreR + 0.05) {
+              const ca = smoothstep(coreR + 0.05, 0.0, r) * 0.92;
+              pr[0] = pr[0] * (1 - ca) + 255 * ca;
+              pr[1] = pr[1] * (1 - ca) + 245 * ca;
+              pr[2] = pr[2] * (1 - ca) + 220 * ca;
             }
           }
 

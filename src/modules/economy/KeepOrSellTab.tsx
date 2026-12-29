@@ -84,7 +84,8 @@ export function KeepOrSellTab({ focusItemId }: { focusItemId: string | null }) {
         ))}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 content-start">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
         {rows.map(({ entry, item, econ }) => {
           const strictTasks = entry.taskSources.filter((t) => !t.isFlexible);
           const flexTasks = entry.taskSources.filter((t) => t.isFlexible);
@@ -202,6 +203,7 @@ export function KeepOrSellTab({ focusItemId }: { focusItemId: string | null }) {
             No items match this filter.
           </div>
         )}
+        </div>
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Compass,
   Flag,
@@ -12,9 +13,11 @@ import {
   Radio,
   RefreshCw,
   Route,
+  SlidersHorizontal,
   Square,
   Target,
 } from 'lucide-react';
+import { PopoverMenu } from '../../components/PopoverMenu';
 import { useApp } from '../../state/AppContext';
 import type { MapExtract, Vec3 } from '../../types/tarkov';
 import { formatRubles, evaluateItemEconomy } from '../../utils/economyEngine';
@@ -249,23 +252,23 @@ export function LiveRaidView() {
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Live Status Telemetry Bar */}
-      <div className="shrink-0 px-4 py-2.5 border-b border-[#1d232c] bg-[#0f1318] flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className={`px-2.5 py-1 rounded-md border text-[11px] font-black uppercase tracking-wider flex items-center gap-2 ${phaseMeta.cls}`}>
+      <div className="shrink-0 px-6 py-3.5 border-b border-[#1c2432] bg-[#0d1119] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className={`px-3 py-1 rounded-lg border text-[11px] font-bold uppercase tracking-wider flex items-center gap-2 ${phaseMeta.cls}`}>
             <span className={`w-2 h-2 rounded-full ${phaseMeta.dot}`} />
             {phaseMeta.label}
           </div>
 
-          <div className="text-xs font-bold text-[#e6e2d6] flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5 text-[#d2af78]" />
+          <div className="text-sm font-semibold text-[#f2ede0] flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-[#e5a95c]" />
             <span>{mapEntity.name}</span>
             {liveGameState.raidMode && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#1a2029] border border-[#2d3542] text-[#9aa2b1]">
+              <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#161c28] border border-[#242e40] text-[#98a2b3] font-medium">
                 {liveGameState.raidMode}
               </span>
             )}
             {liveGameState.sessionMode && liveGameState.sessionMode !== gameMode && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+              <span className="text-[11px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/35">
                 Log: {liveGameState.sessionMode === 'pve' ? 'PvE' : 'PvP'}
               </span>
             )}
@@ -273,86 +276,124 @@ export function LiveRaidView() {
 
           {/* Raid Timer & 7:00 Run-Through Bar */}
           {liveGameState.phase === 'in_raid' && liveGameState.raidStartedAt && (
-            <div className="flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#0b0d10] border border-[#2d3542]">
+            <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-[#090c12] border border-[#242e40]">
               <Clock className="w-3.5 h-3.5 text-emerald-400" />
-              <span className="font-mono-num text-xs font-bold text-[#e6e2d6]">
+              <span className="font-mono-num text-xs font-bold text-[#f2ede0]">
                 {formatTimer(elapsedSec)}
               </span>
-              <div className="w-24 h-1.5 rounded-full bg-[#1a2029] overflow-hidden">
+              <div className="w-24 h-1.5 rounded-full bg-[#18202e] overflow-hidden">
                 <div
                   className={`h-full transition-all duration-500 ${survivedSafe ? 'bg-emerald-400' : 'bg-amber-400'}`}
                   style={{ width: `${survivedPct}%` }}
                 />
               </div>
-              <span className={`text-[10px] font-bold ${survivedSafe ? 'text-emerald-400' : 'text-amber-300'}`}>
+              <span className={`text-[10.5px] font-bold ${survivedSafe ? 'text-emerald-400' : 'text-amber-300'}`}>
                 {survivedSafe ? 'SURVIVED' : `RT ${formatTimer(RUN_THROUGH_SECONDS - elapsedSec)}`}
               </span>
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={async () => {
-              setSyncing(true);
-              try {
-                await syncTasksFromEftLogs();
-              } finally {
-                setSyncing(false);
-              }
-            }}
-            disabled={syncing}
-            className="h-8 px-2.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-60"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            Sync Quests from Logs
-          </button>
-
+        <div className="flex items-center gap-2">
           {liveGameState.isSimulated ? (
             <button
               onClick={() => simulateLiveRaid(null)}
-              className="h-8 px-2.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/50 text-rose-300 text-[11px] font-semibold flex items-center gap-1.5"
+              className="h-9 px-3.5 rounded-lg bg-rose-500/18 hover:bg-rose-500/28 border border-rose-500/45 text-rose-300 text-xs font-semibold flex items-center gap-2"
             >
-              <Square className="w-3 h-3 fill-current" /> Stop Sim
+              <Square className="w-3 h-3 fill-current" /> Stop Simulation
             </button>
           ) : (
-            <div className="flex items-center gap-1">
-              <select
-                value={simMapChoice}
-                onChange={(e) => setSimMapChoice(e.target.value)}
-                className="h-8 px-2 rounded bg-[#13171d] border border-[#2d3542] text-[11px] text-[#e6e2d6]"
-              >
-                {allConfigs.map((cfg) => (
-                  <option key={cfg.key} value={cfg.key}>
-                    {getCanonicalMapEntity(cfg.key, bundle.maps)?.name ?? cfg.key}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={() => simulateLiveRaid(simMapChoice)}
-                className="h-8 px-2.5 rounded bg-[#d2af78] hover:bg-[#e4c591] text-[#0b0d10] text-[11px] font-bold flex items-center gap-1"
-                title="Test the live raid timer and optimal route even when EFT is closed"
-              >
-                <Play className="w-3 h-3 fill-current" /> Simulate Raid
-              </button>
-            </div>
-          )}
-
-          {!logWatcherStatus?.exists && (
-            <button
-              onClick={() => setActiveView('settings')}
-              className="h-8 px-2.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-semibold flex items-center gap-1"
+            <PopoverMenu
+              align="right"
+              widthClass="w-72"
+              trigger={({ open, toggle }) => (
+                <button
+                  onClick={toggle}
+                  className={`h-9 px-3.5 rounded-lg border text-xs font-semibold flex items-center gap-2 transition-colors ${
+                    open
+                      ? 'bg-[#1a2232] border-[#e5a95c]/50 text-[#f2ede0]'
+                      : 'bg-[#151b26] hover:bg-[#1d2536] border-[#263144] text-[#ebe7dc]'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#e5a95c]" />
+                  <span>Tools</span>
+                  {!logWatcherStatus?.exists && (
+                    <span className="w-2 h-2 rounded-full bg-amber-400" title="Logs folder not configured" />
+                  )}
+                  <ChevronDown className={`w-3.5 h-3.5 text-[#667085] transition-transform ${open ? 'rotate-180' : ''}`} />
+                </button>
+              )}
             >
-              <FolderOpen className="w-3.5 h-3.5" /> Set Logs Dir
-            </button>
+              {({ close }) => (
+                <div className="p-4 space-y-4">
+                  <button
+                    onClick={async () => {
+                      setSyncing(true);
+                      try {
+                        await syncTasksFromEftLogs();
+                      } finally {
+                        setSyncing(false);
+                        close();
+                      }
+                    }}
+                    disabled={syncing}
+                    className="w-full h-9 px-3 rounded-lg bg-emerald-500/14 hover:bg-emerald-500/22 border border-emerald-500/35 text-emerald-300 text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                    <span>Sync Quests from EFT Logs</span>
+                  </button>
+
+                  <div className="pt-3 border-t border-[#1e2636] space-y-2">
+                    <div className="text-[11px] font-semibold text-[#98a2b3]">Simulate Raid Route</div>
+                    <select
+                      value={simMapChoice}
+                      onChange={(e) => setSimMapChoice(e.target.value)}
+                      className="w-full h-8.5 px-2.5 rounded-lg bg-[#0b0e14] border border-[#242e40] text-xs text-[#ebe7dc]"
+                    >
+                      {allConfigs.map((cfg) => (
+                        <option key={cfg.key} value={cfg.key}>
+                          {getCanonicalMapEntity(cfg.key, bundle.maps)?.name ?? cfg.key}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={() => {
+                        simulateLiveRaid(simMapChoice);
+                        close();
+                      }}
+                      className="w-full h-8.5 rounded-lg bg-[#e5a95c] hover:bg-[#f0be7a] text-[#090b10] text-xs font-bold flex items-center justify-center gap-1.5"
+                    >
+                      <Play className="w-3 h-3 fill-current" /> Start Simulation
+                    </button>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#1e2636]">
+                    <button
+                      onClick={() => {
+                        close();
+                        setActiveView('settings');
+                      }}
+                      className={`w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${
+                        !logWatcherStatus?.exists
+                          ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300'
+                          : 'hover:bg-[#1a2232] text-[#98a2b3] hover:text-[#ebe7dc]'
+                      }`}
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>{!logWatcherStatus?.exists ? 'Configure EFT Logs Folder' : 'Logs Folder Settings'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </PopoverMenu>
           )}
         </div>
       </div>
 
       {/* Main Split View: Live Route Map + Dynamic Route Checklist */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
         {/* Left/Center Map (8 cols) */}
-        <div className="lg:col-span-8 relative overflow-hidden border-r border-[#1d232c]">
+        <div className="lg:col-span-8 min-h-0 relative overflow-hidden border-r border-[#1d232c]">
           <LiveRouteMap
             mapConfig={mapConfig}
             mapEntity={mapEntity}
@@ -465,7 +506,7 @@ export function LiveRaidView() {
         </div>
 
         {/* Right Panel: Optimal Raid Route Plan (4 cols) */}
-        <div className="lg:col-span-4 flex flex-col overflow-hidden bg-[#0e1116]">
+        <div className="lg:col-span-4 min-h-0 flex flex-col overflow-hidden bg-[#0e1116]">
           <div className="shrink-0 p-3.5 border-b border-[#1d232c] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
@@ -574,7 +615,7 @@ export function LiveRaidView() {
                           {effectiveStartLabel ?? wp.label}
                         </div>
                         <div className="text-[10px] text-[#9aa2b1]">
-                          Starting position · click any spawn or press PrintScreen to update
+                          Starting position · click any spawn or press your EFT Screenshot key to update
                         </div>
                       </div>
                     </div>

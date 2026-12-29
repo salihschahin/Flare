@@ -362,6 +362,32 @@ export interface GameDataBundle {
   categories: Record<string, string>;
 }
 
+export interface StoryObjectiveProgress {
+  text: string;
+  completed: boolean;
+}
+
+export interface StoryChapterProgress {
+  chapterId: string;
+  title: string;
+  status: 'not_started' | 'active' | 'completed';
+  mainObjectives: StoryObjectiveProgress[];
+  optionalObjectives: StoryObjectiveProgress[];
+  updatedAt: number;
+}
+
+export interface OperationalTaskEntry {
+  id: string;
+  title: string;
+  cadence: 'daily' | 'weekly';
+  traderName?: string;
+  location?: string;
+  status: 'active' | 'completed' | 'failed';
+  expiresAt: number | null;
+  notes?: string;
+  updatedAt: number;
+}
+
 export interface PlayerProfile {
   playerLevel: number;
   faction: 'USEC' | 'BEAR';
@@ -374,6 +400,8 @@ export interface PlayerProfile {
   ownedKeyIds: string[];
   hideoutLevels: Record<string, number>;
   hideoutManagementLevel: number;
+  storyChapters?: Record<string, StoryChapterProgress>;
+  operationalTasks?: OperationalTaskEntry[];
 }
 
 export interface StashGridRegion {
@@ -409,6 +437,16 @@ export interface LiveTaskLogEvent {
   status: 'started' | 'finished' | 'failed';
   timestamp: string;
   detectedAt: number;
+  gameMode?: GameMode | null;
+}
+
+export interface TaskHistorySyncResult {
+  events: LiveTaskLogEvent[];
+  sessionsScanned: number;
+  earliestSessionDate: string | null;
+  latestSessionDate: string | null;
+  directory?: string | null;
+  canceled?: boolean;
 }
 
 export interface LiveGameState {
@@ -520,6 +558,8 @@ export function createDefaultProfile(): PlayerProfile {
     ownedKeyIds: [],
     hideoutLevels: {},
     hideoutManagementLevel: 0,
+    storyChapters: {},
+    operationalTasks: [],
   };
 }
 

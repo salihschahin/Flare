@@ -20,12 +20,14 @@ import {
   type LiveTaskLogEvent,
   type LogWatcherStatus,
   type MapDeepLinkTarget,
+  type OperationalTaskEntry,
   type ParsedScreenshotPin,
   type PersistedAppState,
   type PlayerProfile,
   type QuestDeepLinkTarget,
   type RawScreenshotFile,
   type StashGridRegion,
+  type StoryChapterProgress,
   type WatcherStatus,
 } from '../types/tarkov';
 import { createInitialLiveGameState } from '../utils/eftLogParser';
@@ -36,7 +38,22 @@ import {
 } from '../utils/economyEngine';
 import type { FleaFeeOptions } from '../utils/fleaFee';
 import { guessMapsContainingPoint } from '../utils/mapProjection';
-import { computeTaskStatuses, getUpstreamPrerequisites, type TaskStatus } from '../utils/questEngine';
+import {
+  applyBatchQuestUpdate,
+  applyLogTaskEventsToProfile,
+  computeTaskStatuses,
+  getStrictUpstreamPrerequisites,
+  getUpstreamPrerequisites,
+  type QuestBatchUpdateInput,
+  type TaskStatus,
+} from '../utils/questEngine';
+
+export interface LogSyncCoverageInfo {
+  sessionsScanned: number;
+  earliestSessionDate: string | null;
+  latestSessionDate: string | null;
+  lastSyncedAt: number;
+}
 
 interface ToastMessage {
   id: number;
@@ -82,8 +99,37 @@ interface AppContextValue {
   setLogWatcherStatus: (status: LogWatcherStatus) => void;
   liveGameState: LiveGameState;
   recentLogTaskEvents: LiveTaskLogEvent[];
+  lastLogSyncInfo: LogSyncCoverageInfo | null;
   latestRawScreenshot: RawScreenshotFile | null;
-  syncTasksFromEftLogs: () => Promise<{ started: number; finished: number; sessionsScanned: number }>;
+  syncTasksFromEftLogs: (options?: { silent?: boolean }) => Promise<{
+    started: number;
+    finished: number;
+    inferred: number;
+    sessionsScanned: number;
+    earliestSessionDate: string | null;
+  }>;
+  importTasksFromLogsFolder: () => Promise<{
+    started: number;
+    finished: number;
+    inferred: number;
+    sessionsScanned: number;
+    canceled?: boolean;
+  }>;
+  applyQuestBatchUpdate: (
+    update: QuestBatchUpdateInput,
+    toastLabel?: string
+  ) => { addedCompletedCount: number; addedActiveCount: number; inferredCompletedCount: number };
+  upsertStoryChapter: (chapter: StoryChapterProgress) => void;
+  setStoryChapterStatus: (
+    chapterId: string,
+    title: string,
+    status: StoryChapterProgress['status']
+  ) => void;
+  toggleStoryObjective: (chapterId: string, kind: 'main' | 'optional', index: number) => void;
+  upsertOperationalTask: (task: OperationalTaskEntry) => void;
+  updateOperationalTaskStatus: (id: string, status: OperationalTaskEntry['status']) => void;
+  removeOperationalTask: (id: string) => void;
+  clearExpiredOperationalTasks: () => void;
   simulateLiveRaid: (mapKey: string | null) => void;
   recentPins: ParsedScreenshotPin[];
   activePin: ParsedScreenshotPin | null;
@@ -124,12 +170,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [simulatedMapKey, setSimulatedMapKey] = useState<string | null>(null);
   const [simulatedStartedAt, setSimulatedStartedAt] = useState<number | null>(null);
   const [recentLogTaskEvents, setRecentLogTaskEvents] = useState<LiveTaskLogEvent[]>([]);
+  const [lastLogSyncInfo, setLastLogSyncInfo] = useState<LogSyncCoverageInfo | null>(null);
   const [latestRawScreenshot, setLatestRawScreenshot] = useState<RawScreenshotFile | null>(null);
   const [recentPins, setRecentPins] = useState<ParsedScreenshotPin[]>([]);
   const [activePin, setActivePin] = useState<ParsedScreenshotPin | null>(null);
   const bundleRef = useRef<GameDataBundle | null>(null);
   const persistedStateRef = useRef<PersistedAppState>(persistedState);
   const realLiveGameStateRef = useRef<LiveGameState>(realLiveGameState);
+  const autoSyncedModesRef = useRef<Set<GameMode>>(new Set());
 
   const [mapDeepLink, setMapDeepLink] = useState<MapDeepLinkTarget | null>(null);
   const [economyDeepLink, setEconomyDeepLink] = useState<EconomyDeepLinkTarget | null>(null);
@@ -341,40 +389,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPersistedState((prev) => {
         const mode = realLiveGameStateRef.current.sessionMode ?? prev.activeGameMode;
         const prof = prev.profiles[mode];
+        const tasksById = new Map((bundleRef.current?.tasks ?? []).map((t) => [t.id, t]));
+        const strictPrereqs =
+          ev.status === 'started' || ev.status === 'finished'
+            ? getStrictUpstreamPrerequisites(ev.taskId, tasksById)
+            : [];
+        const completedSet = new Set(prof.completedTaskIds);
+        const activeSet = new Set(prof.activeTaskIds);
+        const pinnedSet = new Set(prof.pinnedTaskIds);
+
+        for (const pid of strictPrereqs) {
+          completedSet.add(pid);
+          activeSet.delete(pid);
+          pinnedSet.delete(pid);
+        }
+
         if (ev.status === 'started') {
-          return {
-            ...prev,
-            profiles: {
-              ...prev.profiles,
-              [mode]: {
-                ...prof,
-                activeTaskIds: Array.from(new Set([...prof.activeTaskIds, ev.taskId])),
-                completedTaskIds: prof.completedTaskIds.filter((id) => id !== ev.taskId),
-              },
-            },
-          };
+          completedSet.delete(ev.taskId);
+          activeSet.add(ev.taskId);
+        } else if (ev.status === 'finished') {
+          activeSet.delete(ev.taskId);
+          pinnedSet.delete(ev.taskId);
+          completedSet.add(ev.taskId);
+        } else {
+          activeSet.delete(ev.taskId);
         }
-        if (ev.status === 'finished') {
-          return {
-            ...prev,
-            profiles: {
-              ...prev.profiles,
-              [mode]: {
-                ...prof,
-                activeTaskIds: prof.activeTaskIds.filter((id) => id !== ev.taskId),
-                completedTaskIds: Array.from(new Set([...prof.completedTaskIds, ev.taskId])),
-                pinnedTaskIds: prof.pinnedTaskIds.filter((id) => id !== ev.taskId),
-              },
-            },
-          };
-        }
+
         return {
           ...prev,
           profiles: {
             ...prev.profiles,
             [mode]: {
               ...prof,
-              activeTaskIds: prof.activeTaskIds.filter((id) => id !== ev.taskId),
+              activeTaskIds: Array.from(activeSet),
+              completedTaskIds: Array.from(completedSet),
+              pinnedTaskIds: Array.from(pinnedSet),
             },
           },
         };
@@ -483,65 +532,304 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [updateProfile]
   );
 
-  const syncTasksFromEftLogs = useCallback(async () => {
-    const res = await bridge.syncTaskHistory(30);
-    const knownIds = new Set((bundleRef.current?.tasks ?? []).map((t) => t.id));
+  const syncTasksFromEftLogs = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const res = await bridge.syncTaskHistory(0);
+      const tasksById = new Map((bundleRef.current?.tasks ?? []).map((t) => [t.id, t]));
+      const currentState = persistedStateRef.current;
+      const mode = currentState.activeGameMode;
+      const baseProfile = currentState.profiles[mode];
+
+      if (res.events.length > 0) {
+        setRecentLogTaskEvents((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          const merged = [...res.events.slice(-40).reverse().filter((e) => !seen.has(e.id)), ...prev];
+          return merged.slice(0, 40);
+        });
+      }
+
+      setLastLogSyncInfo({
+        sessionsScanned: res.sessionsScanned,
+        earliestSessionDate: res.earliestSessionDate,
+        latestSessionDate: res.latestSessionDate,
+        lastSyncedAt: Date.now(),
+      });
+
+      const applied = applyLogTaskEventsToProfile(baseProfile, res.events, tasksById, mode);
+      const hasChanges =
+        applied.startedCount > 0 ||
+        applied.finishedCount > 0 ||
+        applied.inferredCompletedCount > 0 ||
+        applied.nextProfile.activeTaskIds.length !== baseProfile.activeTaskIds.length ||
+        applied.nextProfile.completedTaskIds.length !== baseProfile.completedTaskIds.length ||
+        applied.nextProfile.pinnedTaskIds.length !== baseProfile.pinnedTaskIds.length;
+
+      if (hasChanges) {
+        setPersistedState((prev) => ({
+          ...prev,
+          profiles: {
+            ...prev.profiles,
+            [mode]: applied.nextProfile,
+          },
+        }));
+      }
+
+      if (!options?.silent) {
+        if (res.sessionsScanned === 0) {
+          showToast('No EFT session logs found. Check Logs folder in Config.', 'warning');
+        } else {
+          const sinceStr = res.earliestSessionDate ? ` since ${res.earliestSessionDate}` : '';
+          const inferStr =
+            applied.inferredCompletedCount > 0
+              ? `, +${applied.inferredCompletedCount} prereqs inferred`
+              : '';
+          showToast(
+            `Scanned ${res.sessionsScanned} log sessions${sinceStr} (+${applied.startedCount} active, +${applied.finishedCount} completed${inferStr})`,
+            'success'
+          );
+        }
+      } else if (
+        applied.startedCount > 0 ||
+        applied.finishedCount > 0 ||
+        applied.inferredCompletedCount > 0
+      ) {
+        showToast(
+          `Auto-synced EFT logs (+${applied.startedCount} active, +${applied.finishedCount + applied.inferredCompletedCount} completed)`,
+          'info'
+        );
+      }
+
+      return {
+        started: applied.startedCount,
+        finished: applied.finishedCount,
+        inferred: applied.inferredCompletedCount,
+        sessionsScanned: res.sessionsScanned,
+        earliestSessionDate: res.earliestSessionDate,
+      };
+    },
+    [bridge, showToast]
+  );
+
+  // Silent one-time auto-sync per game mode once state & catalog bundle are loaded
+  useEffect(() => {
+    if (!stateLoaded || !bundle || !bridge.isElectron) return;
+    if (autoSyncedModesRef.current.has(gameMode)) return;
+    autoSyncedModesRef.current.add(gameMode);
+    syncTasksFromEftLogs({ silent: true }).catch(() => {});
+  }, [stateLoaded, bundle, bridge.isElectron, gameMode, syncTasksFromEftLogs]);
+
+  const importTasksFromLogsFolder = useCallback(async () => {
+    const res = await bridge.importTaskHistoryFromFolder();
+    if (res.canceled) {
+      return { started: 0, finished: 0, inferred: 0, sessionsScanned: 0, canceled: true };
+    }
+    const tasksById = new Map((bundleRef.current?.tasks ?? []).map((t) => [t.id, t]));
     const currentState = persistedStateRef.current;
     const mode = currentState.activeGameMode;
     const baseProfile = currentState.profiles[mode];
-    const active = new Set(baseProfile.activeTaskIds);
-    const completed = new Set(baseProfile.completedTaskIds);
-    let started = 0;
-    let finished = 0;
+    const applied = applyLogTaskEventsToProfile(baseProfile, res.events, tasksById, mode);
 
-    if (res.events.length > 0) {
-      setRecentLogTaskEvents((prev) => {
-        const seen = new Set(prev.map((e) => e.id));
-        const merged = [...res.events.slice(-40).reverse().filter((e) => !seen.has(e.id)), ...prev];
-        return merged.slice(0, 40);
-      });
-    }
-
-    for (const ev of res.events) {
-      if (knownIds.size > 0 && !knownIds.has(ev.taskId)) continue;
-      if (ev.status === 'started') {
-        if (!completed.has(ev.taskId)) {
-          active.add(ev.taskId);
-          started += 1;
-        }
-      } else if (ev.status === 'finished') {
-        active.delete(ev.taskId);
-        completed.add(ev.taskId);
-        finished += 1;
-      } else if (ev.status === 'failed') {
-        active.delete(ev.taskId);
-      }
-    }
-
-    const nextActive = Array.from(active);
-    const nextCompleted = Array.from(completed);
     setPersistedState((prev) => ({
       ...prev,
       profiles: {
         ...prev.profiles,
-        [mode]: {
-          ...prev.profiles[mode],
-          activeTaskIds: nextActive,
-          completedTaskIds: nextCompleted,
-        },
+        [mode]: applied.nextProfile,
       },
     }));
 
     if (res.sessionsScanned === 0) {
-      showToast('No EFT session logs found. Check Logs folder in Config.', 'warning');
+      showToast('No EFT log_* session folders found in the selected directory.', 'warning');
     } else {
+      const sinceStr = res.earliestSessionDate ? ` (from ${res.earliestSessionDate})` : '';
       showToast(
-        `Scanned ${res.sessionsScanned} log sessions (${started} active, ${finished} completed events)`,
+        `Imported ${res.sessionsScanned} archived sessions${sinceStr}: +${applied.startedCount} active, +${applied.finishedCount + applied.inferredCompletedCount} completed`,
         'success'
       );
     }
-    return { started, finished, sessionsScanned: res.sessionsScanned };
+
+    return {
+      started: applied.startedCount,
+      finished: applied.finishedCount,
+      inferred: applied.inferredCompletedCount,
+      sessionsScanned: res.sessionsScanned,
+    };
   }, [bridge, showToast]);
+
+  const applyQuestBatchUpdate = useCallback(
+    (update: QuestBatchUpdateInput, toastLabel?: string) => {
+      const tasksById = new Map((bundleRef.current?.tasks ?? []).map((t) => [t.id, t]));
+      const currentState = persistedStateRef.current;
+      const mode = currentState.activeGameMode;
+      const baseProfile = currentState.profiles[mode];
+      const result = applyBatchQuestUpdate(baseProfile, update, tasksById);
+
+      setPersistedState((prev) => ({
+        ...prev,
+        profiles: {
+          ...prev.profiles,
+          [mode]: result.nextProfile,
+        },
+      }));
+
+      if (toastLabel) {
+        showToast(toastLabel, 'success');
+      } else {
+        const parts: string[] = [];
+        if (result.addedCompletedCount > 0) parts.push(`${result.addedCompletedCount} completed`);
+        if (result.inferredCompletedCount > 0) parts.push(`+${result.inferredCompletedCount} prereqs`);
+        if (result.addedActiveCount > 0) parts.push(`${result.addedActiveCount} active`);
+        if (parts.length > 0) {
+          showToast(`Updated quests: ${parts.join(', ')}`, 'success');
+        }
+      }
+
+      return {
+        addedCompletedCount: result.addedCompletedCount,
+        addedActiveCount: result.addedActiveCount,
+        inferredCompletedCount: result.inferredCompletedCount,
+      };
+    },
+    [showToast]
+  );
+
+  const upsertStoryChapter = useCallback(
+    (chapter: StoryChapterProgress) => {
+      updateProfile((prev) => {
+        const existingMap = prev.storyChapters ?? {};
+        const prevCh = existingMap[chapter.chapterId];
+        const merged: StoryChapterProgress = {
+          ...chapter,
+          mainObjectives:
+            chapter.mainObjectives.length > 0
+              ? chapter.mainObjectives
+              : prevCh?.mainObjectives ?? [],
+          optionalObjectives:
+            chapter.optionalObjectives.length > 0
+              ? chapter.optionalObjectives
+              : prevCh?.optionalObjectives ?? [],
+          updatedAt: Date.now(),
+        };
+        return {
+          ...prev,
+          storyChapters: {
+            ...existingMap,
+            [chapter.chapterId]: merged,
+          },
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const setStoryChapterStatus = useCallback(
+    (chapterId: string, title: string, status: StoryChapterProgress['status']) => {
+      updateProfile((prev) => {
+        const existingMap = prev.storyChapters ?? {};
+        const prevCh = existingMap[chapterId];
+        return {
+          ...prev,
+          storyChapters: {
+            ...existingMap,
+            [chapterId]: {
+              chapterId,
+              title: prevCh?.title ?? title,
+              status,
+              mainObjectives: prevCh?.mainObjectives ?? [],
+              optionalObjectives: prevCh?.optionalObjectives ?? [],
+              updatedAt: Date.now(),
+            },
+          },
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const toggleStoryObjective = useCallback(
+    (chapterId: string, kind: 'main' | 'optional', index: number) => {
+      updateProfile((prev) => {
+        const existingMap = prev.storyChapters ?? {};
+        const prevCh = existingMap[chapterId];
+        if (!prevCh) return prev;
+        const field = kind === 'main' ? 'mainObjectives' : 'optionalObjectives';
+        const list = prevCh[field].map((obj, idx) =>
+          idx === index ? { ...obj, completed: !obj.completed } : obj
+        );
+        return {
+          ...prev,
+          storyChapters: {
+            ...existingMap,
+            [chapterId]: {
+              ...prevCh,
+              [field]: list,
+              updatedAt: Date.now(),
+            },
+          },
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const upsertOperationalTask = useCallback(
+    (task: OperationalTaskEntry) => {
+      updateProfile((prev) => {
+        const list = prev.operationalTasks ?? [];
+        const normKey = `${task.cadence}:${task.title.trim().toLowerCase()}`;
+        const existingIdx = list.findIndex(
+          (t) => t.id === task.id || `${t.cadence}:${t.title.trim().toLowerCase()}` === normKey
+        );
+        if (existingIdx >= 0) {
+          const next = [...list];
+          next[existingIdx] = {
+            ...list[existingIdx],
+            ...task,
+            id: list[existingIdx].id,
+            updatedAt: Date.now(),
+          };
+          return { ...prev, operationalTasks: next };
+        }
+        return {
+          ...prev,
+          operationalTasks: [{ ...task, updatedAt: Date.now() }, ...list],
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const updateOperationalTaskStatus = useCallback(
+    (id: string, status: OperationalTaskEntry['status']) => {
+      updateProfile((prev) => ({
+        ...prev,
+        operationalTasks: (prev.operationalTasks ?? []).map((t) =>
+          t.id === id ? { ...t, status, updatedAt: Date.now() } : t
+        ),
+      }));
+    },
+    [updateProfile]
+  );
+
+  const removeOperationalTask = useCallback(
+    (id: string) => {
+      updateProfile((prev) => ({
+        ...prev,
+        operationalTasks: (prev.operationalTasks ?? []).filter((t) => t.id !== id),
+      }));
+    },
+    [updateProfile]
+  );
+
+  const clearExpiredOperationalTasks = useCallback(() => {
+    const now = Date.now();
+    updateProfile((prev) => ({
+      ...prev,
+      operationalTasks: (prev.operationalTasks ?? []).filter(
+        (t) => t.expiresAt == null || t.expiresAt > now
+      ),
+    }));
+    showToast('Cleared expired operational tasks', 'info');
+  }, [updateProfile, showToast]);
 
   const simulateLiveRaid = useCallback((mapKey: string | null) => {
     setSimulatedMapKey(mapKey);
@@ -773,8 +1061,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLogWatcherStatus,
     liveGameState,
     recentLogTaskEvents,
+    lastLogSyncInfo,
     latestRawScreenshot,
     syncTasksFromEftLogs,
+    importTasksFromLogsFolder,
+    applyQuestBatchUpdate,
+    upsertStoryChapter,
+    setStoryChapterStatus,
+    toggleStoryObjective,
+    upsertOperationalTask,
+    updateOperationalTaskStatus,
+    removeOperationalTask,
+    clearExpiredOperationalTasks,
     simulateLiveRaid,
     recentPins,
     activePin,

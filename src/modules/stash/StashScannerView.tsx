@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  ChevronDown,
   ClipboardPaste,
   Download,
   ImagePlus,
   Minus,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   ScanSearch,
@@ -16,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { ItemTile } from '../../components/ItemTile';
+import { PopoverMenu } from '../../components/PopoverMenu';
 import { getBridge } from '../../services/bridge';
 import { useApp } from '../../state/AppContext';
 import type { StashGridRegion, TarkovItem } from '../../types/tarkov';
@@ -515,69 +518,33 @@ export function StashScannerView() {
         handleFileUpload(e.dataTransfer.files?.[0]);
       }}
     >
-      {/* Top Toolbar */}
-      <div className="shrink-0 px-4 py-2.5 border-b border-[#1d232c] bg-[#0f1318] flex flex-wrap items-center justify-between gap-2.5">
-        <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#d2af78]">
-            100% Local Hybrid Visual Icon + OCR · Quest & Hideout Cross-Referenced
+      {/* Top Header */}
+      <div className="shrink-0 px-6 py-4 border-b border-[#1c2432] bg-[#0d1119] flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#e5a95c]/12 border border-[#e5a95c]/30 flex items-center justify-center shrink-0">
+            <ScanSearch className="w-4.5 h-4.5 text-[#e5a95c]" />
           </div>
-          <h1 className="text-base font-bold text-[#e6e2d6] flex items-center gap-2">
-            <ScanSearch className="w-4 h-4 text-[#d2af78]" /> Stash Screenshot Scanner
-          </h1>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-bold text-[#f2ede0] tracking-tight">Stash Scanner</h1>
+              {appendMode && scannedPages > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[10px] font-semibold">
+                  {scannedPages} {scannedPages === 1 ? 'page' : 'pages'}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#7c869a]">Local icon + OCR stash valuation &amp; Keep/Sell sheet</p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Scan Target Mode (Main Stash + Open Junk Box / Cases / Backpacks) */}
-          <div className="flex items-center p-0.5 rounded bg-[#0b0d10] border border-[#2d3542]">
-            {(
-              [
-                ['all', 'All Grids'],
-                ['containers_only', 'Open Box'],
-                ['stash_only', 'Stash Only'],
-              ] as const
-            ).map(([m, label]) => (
-              <button
-                key={m}
-                onClick={() => setScanMode(m)}
-                className={`px-2 py-1 rounded text-[10.5px] font-semibold transition-colors ${
-                  scanMode === m ? 'bg-[#252e3d] text-[#d2af78]' : 'text-[#9aa2b1] hover:text-[#e6e2d6]'
-                }`}
-                title="Scan both Main Stash and any open Scav Junk Box, Case, Backpack, Rig, or Pouch"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {/* Replace vs Multi-Page Append */}
-          <button
-            onClick={() => setAppendMode((a) => !a)}
-            className={`h-8 px-2.5 rounded border text-[11px] font-semibold transition-colors ${
-              appendMode
-                ? 'bg-sky-500/20 border-sky-400/60 text-sky-300'
-                : 'bg-[#13171d] border-[#2d3542] text-[#9aa2b1]'
-            }`}
-            title="Keep previous items and add newly scanned stash pages or opened boxes into the same sheet"
-          >
-            {appendMode ? `+ Append (${scannedPages}p)` : 'Replace Sheet'}
-          </button>
-
-          <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#13171d] border border-[#2d3542] text-[11px] text-[#cbd5e1] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autoScanEnabled}
-              onChange={(e) => setAutoScanEnabled(e.target.checked)}
-              className="accent-[#d2af78]"
-            />
-            Auto-scan Stash PrintScreen
-          </label>
-
+        <div className="flex items-center gap-2.5">
           <button
             onClick={handleScanLatestScreenshot}
             disabled={scanning}
-            className="h-8 px-3 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/50 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            className="h-9 px-4 rounded-lg bg-[#e5a95c] hover:bg-[#f0be7a] text-[#090b10] text-xs font-bold flex items-center gap-2 transition-colors disabled:opacity-50"
           >
-            <Camera className="w-3.5 h-3.5" /> Scan Latest EFT Screenshot
+            <Camera className="w-3.5 h-3.5" />
+            <span>Scan Latest</span>
           </button>
 
           <input
@@ -590,37 +557,158 @@ export function StashScannerView() {
           <button
             onClick={() => fileInputRef.current?.click()}
             disabled={scanning}
-            className="h-8 px-3 rounded bg-[#1a2029] hover:bg-[#252d3a] border border-[#2d3542] text-[#e6e2d6] text-xs font-semibold flex items-center gap-1.5"
+            className="h-9 px-3.5 rounded-lg bg-[#151b26] hover:bg-[#1c2433] border border-[#263144] text-[#ebe7dc] text-xs font-semibold flex items-center gap-2 transition-colors disabled:opacity-50"
           >
-            <ImagePlus className="w-3.5 h-3.5 text-sky-400" /> Upload Image
+            <ImagePlus className="w-3.5 h-3.5 text-[#98a2b3]" />
+            <span>Upload</span>
           </button>
 
-          <button
-            onClick={handleDemoStash}
-            disabled={scanning}
-            className="h-8 px-3 rounded bg-[#d2af78] hover:bg-[#e4c591] text-[#0b0d10] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+          <PopoverMenu
+            align="right"
+            widthClass="w-72"
+            trigger={({ open, toggle }) => (
+              <button
+                onClick={toggle}
+                className={`h-9 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  open
+                    ? 'bg-[#1a2232] border-[#e5a95c]/50 text-[#f2ede0]'
+                    : 'bg-[#151b26] hover:bg-[#1c2433] border-[#263144] text-[#cbd5e1]'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#e5a95c]" />
+                <span>Options</span>
+                <ChevronDown className={`w-3.5 h-3.5 text-[#667085] transition-transform ${open ? 'rotate-180' : ''}`} />
+              </button>
+            )}
           >
-            <Sparkles className="w-3.5 h-3.5" /> Demo Stash
-          </button>
+            {({ close }) => (
+              <div className="p-4 space-y-4">
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#98a2b3]">Scan Target</div>
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0a0d14] border border-[#1e2636]">
+                    {(
+                      [
+                        ['all', 'All Grids'],
+                        ['containers_only', 'Open Box'],
+                        ['stash_only', 'Stash Only'],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        onClick={() => setScanMode(m)}
+                        className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                          scanMode === m
+                            ? 'bg-[#222c3e] text-[#e5a95c]'
+                            : 'text-[#8a94a6] hover:text-[#ebe7dc]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-semibold text-[#98a2b3]">Multi-Page Mode</div>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0a0d14] border border-[#1e2636]">
+                    <button
+                      onClick={() => setAppendMode(false)}
+                      className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                        !appendMode ? 'bg-[#222c3e] text-[#ebe7dc]' : 'text-[#8a94a6] hover:text-[#ebe7dc]'
+                      }`}
+                    >
+                      Replace Sheet
+                    </button>
+                    <button
+                      onClick={() => setAppendMode(true)}
+                      className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors ${
+                        appendMode ? 'bg-sky-500/20 text-sky-300' : 'text-[#8a94a6] hover:text-[#ebe7dc]'
+                      }`}
+                    >
+                      + Append Pages
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="flex items-center justify-between gap-2 py-1 text-xs text-[#d4d0c5] cursor-pointer">
+                    <span>Auto-scan new Stash screenshots</span>
+                    <input
+                      type="checkbox"
+                      checked={autoScanEnabled}
+                      onChange={(e) => setAutoScanEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-[#e5a95c]"
+                    />
+                  </label>
+                  <p className="text-[10.5px] text-[#7c869a] leading-snug">
+                    Tip: Rebind EFT <span className="text-[#b8c0cf]">Settings → Controls → Make Screenshot</span> (e.g. F12) to avoid Windows PrintScreen conflicts.
+                  </p>
+                </div>
+
+                <div className="pt-3 border-t border-[#1e2636] space-y-1.5">
+                  {imageDataUrl && (
+                    <>
+                      <button
+                        onClick={() => {
+                          setCalibrating((c) => !c);
+                          close();
+                        }}
+                        className={`w-full px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-2 transition-colors ${
+                          calibrating
+                            ? 'bg-[#e5a95c]/15 text-[#e5a95c]'
+                            : 'hover:bg-[#1a2232] text-[#d4d0c5]'
+                        }`}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <span>{calibrating ? 'Hide Grid Calibration' : 'Calibrate Stash Grid'}</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          close();
+                          runScan(imageDataUrl, imageName, grid);
+                        }}
+                        disabled={scanning}
+                        className="w-full px-3 py-2 rounded-lg hover:bg-[#1a2232] text-xs font-medium text-[#d4d0c5] flex items-center gap-2 disabled:opacity-50"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Re-Scan Current Screenshot</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    onClick={() => {
+                      close();
+                      handleDemoStash();
+                    }}
+                    disabled={scanning}
+                    className="w-full px-3 py-2 rounded-lg hover:bg-[#1a2232] text-xs font-medium text-[#e5a95c] flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Load Demo Stash</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </PopoverMenu>
         </div>
       </div>
 
       {/* OCR Progress Bar */}
       {scanning && progress && (
-        <div className="shrink-0 px-4 py-2 bg-[#13171d] border-b border-[#2d3542] flex items-center gap-3">
-          <RefreshCw className="w-3.5 h-3.5 text-[#d2af78] animate-spin shrink-0" />
+        <div className="shrink-0 px-6 py-2.5 bg-[#10151f] border-b border-[#1c2432] flex items-center gap-3">
+          <RefreshCw className="w-3.5 h-3.5 text-[#e5a95c] animate-spin shrink-0" />
           <div className="flex-1 min-w-0">
             <div className="flex justify-between text-[11px] mb-1">
-              <span className="text-[#e6e2d6] font-semibold truncate">
+              <span className="text-[#ebe7dc] font-semibold truncate">
                 {progress.currentLabel ?? 'Scanning stash...'}
               </span>
-              <span className="font-mono-num text-[#d2af78]">
+              <span className="font-mono-num text-[#e5a95c]">
                 {progress.total > 0 ? `${progress.done} / ${progress.total}` : '...'}
               </span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-[#0b0d10] overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-[#090b10] overflow-hidden">
               <div
-                className="h-full bg-[#d2af78] transition-all duration-150"
+                className="h-full bg-[#e5a95c] transition-all duration-150"
                 style={{ width: `${progress.total > 0 ? (progress.done / progress.total) * 100 : 15}%` }}
               />
             </div>
@@ -629,21 +717,21 @@ export function StashScannerView() {
       )}
 
       {/* Main Split Workspace */}
-      <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 overflow-hidden">
+      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 overflow-hidden">
         {/* Left: Screenshot Preview + Clickable Bounding Boxes (5 cols) */}
-        <div className="xl:col-span-5 border-r border-[#1d232c] bg-[#0b0d10] flex flex-col overflow-hidden">
-          <div className="shrink-0 px-3 py-2 border-b border-[#1d232c] flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-              <span className="text-[#9aa2b1] truncate max-w-[200px]">
-                {imageName || 'Drop screenshot, press Ctrl+V, or click Demo Stash'}
+        <div className="xl:col-span-5 min-h-0 border-r border-[#1c2432] bg-[#090c12] flex flex-col overflow-hidden">
+          <div className="shrink-0 px-4 py-2.5 border-b border-[#1c2432] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0 flex-wrap">
+              <span className="text-[#98a2b3] truncate max-w-[220px]">
+                {imageName || 'Drop screenshot, press Ctrl+V, or click Scan Latest'}
               </span>
               {detectedGrids.map((g) => (
                 <span
                   key={g.id}
-                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
                     g.kind === 'main_stash'
-                      ? 'bg-[#d2af78]/15 border-[#d2af78]/40 text-[#d2af78]'
-                      : 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+                      ? 'bg-[#e5a95c]/12 border-[#e5a95c]/35 text-[#e5a95c]'
+                      : 'bg-sky-500/12 border-sky-400/35 text-sky-300'
                   }`}
                 >
                   {g.label}
@@ -651,25 +739,15 @@ export function StashScannerView() {
               ))}
             </div>
             {imageDataUrl && (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  onClick={() => setCalibrating((c) => !c)}
-                  className={`px-2 py-1 rounded border text-[10px] font-semibold flex items-center gap-1 ${
-                    calibrating
-                      ? 'bg-[#d2af78]/20 border-[#d2af78] text-[#d2af78]'
-                      : 'bg-[#13171d] border-[#2d3542] text-[#9aa2b1]'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3 h-3" /> Calibrate Grid
-                </button>
-                <button
-                  onClick={() => runScan(imageDataUrl, imageName, grid)}
-                  disabled={scanning}
-                  className="px-2 py-1 rounded bg-[#1a2029] hover:bg-[#252d3a] border border-[#2d3542] text-[#e6e2d6] text-[10px] font-semibold"
-                >
-                  Re-Scan
-                </button>
-              </div>
+              <button
+                onClick={() => runScan(imageDataUrl, imageName, grid)}
+                disabled={scanning}
+                title="Re-scan current screenshot"
+                className="h-7 px-2.5 rounded-lg bg-[#151b26] hover:bg-[#1e2636] border border-[#263144] text-[#cbd5e1] text-[11px] font-medium flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${scanning ? 'animate-spin' : ''}`} />
+                Re-Scan
+              </button>
             )}
           </div>
 
@@ -818,10 +896,10 @@ export function StashScannerView() {
             ) : (
               <div className="h-full w-full flex flex-col items-center justify-center text-center gap-3 py-16 text-[#656e7d]">
                 <ClipboardPaste className="w-10 h-10 text-[#3a4456]" />
-                <div className="space-y-1 max-w-xs">
+                <div className="space-y-1.5 max-w-sm">
                   <div className="text-sm font-bold text-[#e6e2d6]">Load a Stash Screenshot</div>
-                  <div className="text-xs">
-                    Take a screenshot in your EFT Stash tab, press <kbd className="px-1 py-0.5 rounded bg-[#13171d] border border-[#2d3542] text-[#e6e2d6]">Ctrl+V</kbd>, drag & drop an image, or click <strong>Demo Stash</strong> to test right now.
+                  <div className="text-xs leading-relaxed">
+                    Take an EFT screenshot in your Stash tab (rebind <span className="text-[#cbd5e1]">Make Screenshot</span> from PrintScreen to e.g. <kbd className="px-1 py-0.5 rounded bg-[#13171d] border border-[#2d3542] text-[#e6e2d6]">F12</kbd> in EFT settings), press <kbd className="px-1 py-0.5 rounded bg-[#13171d] border border-[#2d3542] text-[#e6e2d6]">Ctrl+V</kbd>, drag &amp; drop an image, or load <strong>Demo Stash</strong> from <strong>Options</strong>.
                   </div>
                 </div>
               </div>
@@ -906,90 +984,59 @@ export function StashScannerView() {
         </div>
 
         {/* Right: Valuation KPIs & Keep/Sell Action Sheet (7 cols) */}
-        <div className="xl:col-span-7 flex flex-col overflow-hidden bg-[#0e1116]">
+        <div className="xl:col-span-7 min-h-0 flex flex-col overflow-hidden bg-[#0c1017]">
           {/* KPI Summary Strip */}
-          <div className="shrink-0 p-3.5 border-b border-[#1d232c] space-y-3">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-              <div className="rounded-md bg-[#13171d] border border-[#1d232c] px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-[#656e7d]">Total Stash Value</div>
-                <div className="font-mono-num text-base font-black text-[#e6e2d6]">
+          <div className="shrink-0 px-5 py-4 border-b border-[#1c2432] space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="rounded-xl bg-[#121722] border border-[#1e2636] px-4 py-3">
+                <div className="text-[11px] font-medium text-[#8a94a6]">Total Stash Value</div>
+                <div className="font-mono-num text-xl font-bold text-[#f2ede0] mt-0.5">
                   {formatRubles(kpis.totalValue)}
                 </div>
               </div>
-              <div className="rounded-md bg-emerald-500/10 border border-emerald-500/35 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-emerald-300">Safe to Sell Now</div>
-                <div className="font-mono-num text-base font-black text-emerald-300">
+              <div className="rounded-xl bg-emerald-500/8 border border-emerald-500/25 px-4 py-3">
+                <div className="text-[11px] font-medium text-emerald-300/90">Safe to Sell Now</div>
+                <div className="font-mono-num text-xl font-bold text-emerald-300 mt-0.5">
                   {formatRubles(kpis.sellTotal)}
                 </div>
-                <div className="text-[9.5px] text-emerald-200/70">
+                <div className="text-[10.5px] text-emerald-200/65 mt-0.5">
                   Flea {formatRubles(kpis.sellFleaSum)} · Trader {formatRubles(kpis.sellTraderSum)}
                 </div>
               </div>
-              <div className="rounded-md bg-amber-500/10 border border-amber-500/35 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-amber-300">Keep (Quest/Hideout)</div>
-                <div className="font-mono-num text-base font-black text-amber-300">
+              <div className="rounded-xl bg-[#e5a95c]/8 border border-[#e5a95c]/25 px-4 py-3">
+                <div className="text-[11px] font-medium text-[#e5a95c]">Keep (Quest / Hideout)</div>
+                <div className="font-mono-num text-xl font-bold text-[#f0be7a] mt-0.5">
                   {formatRubles(kpis.keepSum)}
                 </div>
-                <div className="text-[9.5px] text-amber-200/70">{kpis.keepCount} items reserved</div>
-              </div>
-              <div className="rounded-md bg-[#13171d] border border-[#1d232c] px-3 py-2 flex flex-col justify-between">
-                <div className="text-[10px] uppercase tracking-wider text-[#656e7d]">Actions</div>
-                <div className="flex items-center gap-1.5 mt-1">
-                  <button
-                    onClick={() => setAddItemOpen((v) => !v)}
-                    className="flex-1 h-7 px-2 rounded bg-[#1a2029] hover:bg-[#252d3a] border border-[#2d3542] text-[10.5px] font-semibold text-[#e6e2d6] flex items-center justify-center gap-1"
-                  >
-                    <Plus className="w-3 h-3 text-[#d2af78]" /> Add
-                  </button>
-                  <button
-                    onClick={exportCsv}
-                    disabled={sheetRows.length === 0}
-                    className="flex-1 h-7 px-2 rounded bg-[#1a2029] hover:bg-[#252d3a] border border-[#2d3542] text-[10.5px] font-semibold text-[#e6e2d6] flex items-center justify-center gap-1 disabled:opacity-40"
-                  >
-                    <Download className="w-3 h-3 text-emerald-400" /> CSV
-                  </button>
-                  {entries.length > 0 && (
-                    <button
-                      onClick={() => {
-                        setEntries([]);
-                        setScannedPages(0);
-                        setSelectedEntryId(null);
-                      }}
-                      className="h-7 px-2 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-[10.5px] font-semibold text-rose-300"
-                      title="Clear scanned sheet"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
+                <div className="text-[10.5px] text-[#e5a95c]/70 mt-0.5">{kpis.keepCount} items reserved</div>
               </div>
             </div>
 
             {addItemOpen && (
-              <div className="rounded-md bg-[#13171d] border border-[#d2af78]/40 p-2.5 space-y-2">
-                <div className="flex items-center gap-2 h-8 px-2.5 rounded bg-[#0b0d10] border border-[#2d3542]">
-                  <Search className="w-3.5 h-3.5 text-[#d2af78]" />
+              <div className="rounded-xl bg-[#121722] border border-[#e5a95c]/40 p-3 space-y-2">
+                <div className="flex items-center gap-2 h-8 px-2.5 rounded-lg bg-[#0a0d14] border border-[#263144]">
+                  <Search className="w-3.5 h-3.5 text-[#e5a95c]" />
                   <input
                     value={itemSearch}
                     onChange={(e) => setItemSearch(e.target.value)}
                     placeholder="Search any EFT item to add manually..."
-                    className="w-full bg-transparent text-xs text-[#e6e2d6] outline-none"
+                    className="w-full bg-transparent text-xs text-[#ebe7dc] outline-none"
                     autoFocus
                   />
-                  <button onClick={() => setAddItemOpen(false)} className="text-[#656e7d] hover:text-[#e6e2d6]">
+                  <button onClick={() => setAddItemOpen(false)} className="text-[#667085] hover:text-[#ebe7dc]">
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 {searchMatches.length > 0 && (
-                  <div className="grid grid-cols-2 gap-1 max-h-36 overflow-y-auto">
+                  <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto">
                     {searchMatches.map((it) => (
                       <button
                         key={it.id}
                         onClick={() => addManualItem(it)}
-                        className="px-2 py-1 rounded bg-[#0b0d10] hover:bg-[#1a2029] border border-[#1d232c] text-left flex items-center justify-between text-[11px]"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0a0d14] hover:bg-[#1a2232] border border-[#1e2636] text-left flex items-center justify-between text-xs"
                       >
-                        <span className="truncate text-[#e6e2d6]">{it.shortName}</span>
-                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                        <span className="truncate text-[#ebe7dc]">{it.shortName}</span>
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       </button>
                     ))}
                   </div>
@@ -997,9 +1044,9 @@ export function StashScannerView() {
               </div>
             )}
 
-            {/* Filters & Sort */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1">
+            {/* Filters, Sort & Sheet Menu */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap gap-1.5">
                 {(
                   [
                     ['all', `All (${entries.length})`],
@@ -1013,36 +1060,113 @@ export function StashScannerView() {
                   <button
                     key={key}
                     onClick={() => setFilterVerdict(key)}
-                    className={`px-2 py-1 rounded text-[10px] font-semibold border ${
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
                       filterVerdict === key
-                        ? 'bg-[#d2af78]/20 border-[#d2af78]/60 text-[#d2af78]'
-                        : 'bg-[#13171d] border-[#1d232c] text-[#9aa2b1]'
+                        ? 'bg-[#e5a95c]/16 border-[#e5a95c]/50 text-[#f0be7a]'
+                        : key === 'review' && kpis.reviewCount > 0
+                          ? 'bg-rose-500/10 border-rose-500/35 text-rose-300 hover:bg-rose-500/15'
+                          : 'bg-[#121722] border-[#1e2636] text-[#98a2b3] hover:text-[#ebe7dc]'
                     }`}
                   >
                     {label}
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2 text-[10.5px]">
-                <label className="flex items-center gap-1 text-[#9aa2b1] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={groupDuplicates}
-                    onChange={(e) => setGroupDuplicates(e.target.checked)}
-                    className="accent-[#d2af78]"
-                  />
-                  Group
-                </label>
+
+              <div className="flex items-center gap-2">
                 <select
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as SortMode)}
-                  className="h-7 px-2 rounded bg-[#13171d] border border-[#2d3542] text-[#e6e2d6]"
+                  className="h-8 px-2.5 rounded-lg bg-[#121722] border border-[#242e40] text-xs text-[#ebe7dc]"
                 >
                   <option value="total_desc">Sort: Total Value</option>
                   <option value="per_slot_desc">Sort: ₽ / Slot</option>
-                  <option value="verdict">Sort: Keep/Sell Verdict</option>
+                  <option value="verdict">Sort: Verdict</option>
                   <option value="name">Sort: Name</option>
                 </select>
+
+                {sheetRows.length > 0 && (
+                  <button
+                    onClick={exportCsv}
+                    title="Export sheet to CSV"
+                    className="h-8 px-2.5 rounded-lg bg-[#121722] hover:bg-[#1a2232] border border-[#242e40] text-xs font-medium text-[#cbd5e1] flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>CSV</span>
+                  </button>
+                )}
+
+                <PopoverMenu
+                  align="right"
+                  widthClass="w-56"
+                  trigger={({ open, toggle }) => (
+                    <button
+                      onClick={toggle}
+                      title="Sheet actions"
+                      className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors ${
+                        open
+                          ? 'bg-[#1a2232] border-[#e5a95c]/50 text-[#f0be7a]'
+                          : 'bg-[#121722] hover:bg-[#1a2232] border-[#242e40] text-[#98a2b3]'
+                      }`}
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+                  )}
+                >
+                  {({ close }) => (
+                    <div className="p-2 space-y-1">
+                      <button
+                        onClick={() => {
+                          setAddItemOpen((v) => !v);
+                          close();
+                        }}
+                        className="w-full px-3 py-2 rounded-lg hover:bg-[#1a2232] text-xs font-medium text-[#ebe7dc] flex items-center gap-2"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[#e5a95c]" />
+                        <span>Add Item Manually</span>
+                      </button>
+
+                      <label className="w-full px-3 py-2 rounded-lg hover:bg-[#1a2232] text-xs font-medium text-[#ebe7dc] flex items-center justify-between cursor-pointer">
+                        <span>Group Identical Items</span>
+                        <input
+                          type="checkbox"
+                          checked={groupDuplicates}
+                          onChange={(e) => setGroupDuplicates(e.target.checked)}
+                          className="accent-[#e5a95c]"
+                        />
+                      </label>
+
+                      <button
+                        onClick={() => {
+                          exportCsv();
+                          close();
+                        }}
+                        disabled={sheetRows.length === 0}
+                        className="w-full px-3 py-2 rounded-lg hover:bg-[#1a2232] text-xs font-medium text-[#ebe7dc] flex items-center gap-2 disabled:opacity-40"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Export CSV</span>
+                      </button>
+
+                      {entries.length > 0 && (
+                        <div className="pt-1 mt-1 border-t border-[#1e2636]">
+                          <button
+                            onClick={() => {
+                              setEntries([]);
+                              setScannedPages(0);
+                              setSelectedEntryId(null);
+                              close();
+                            }}
+                            className="w-full px-3 py-2 rounded-lg hover:bg-rose-500/15 text-xs font-medium text-rose-300 flex items-center gap-2"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Clear Sheet</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </PopoverMenu>
               </div>
             </div>
           </div>
@@ -1050,19 +1174,19 @@ export function StashScannerView() {
           {/* Sheet Table */}
           <div className="flex-1 overflow-auto">
             <table className="w-full text-left border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-[#13171d] border-b border-[#2d3542] text-[10px] uppercase tracking-wider text-[#656e7d]">
+              <thead className="sticky top-0 z-10 bg-[#10151f] border-b border-[#1e2636] text-[10.5px] uppercase tracking-wider text-[#667085]">
                 <tr>
-                  <th className="px-3 py-2 font-bold">Item</th>
-                  <th className="px-2 py-2 font-bold text-center">Qty</th>
-                  <th className="px-2 py-2 font-bold text-right">Flea Net</th>
-                  <th className="px-2 py-2 font-bold text-right">Best Trader</th>
-                  <th className="px-2 py-2 font-bold text-right">Total</th>
-                  <th className="px-2 py-2 font-bold text-center">Action</th>
-                  <th className="px-3 py-2 font-bold">Quest / Hideout Reason</th>
-                  <th className="px-2 py-2 w-8" />
+                  <th className="px-4 py-2.5 font-semibold">Item</th>
+                  <th className="px-2 py-2.5 font-semibold text-center">Qty</th>
+                  <th className="px-2 py-2.5 font-semibold text-right">Flea Net</th>
+                  <th className="px-2 py-2.5 font-semibold text-right">Best Trader</th>
+                  <th className="px-2 py-2.5 font-semibold text-right">Total</th>
+                  <th className="px-2 py-2.5 font-semibold text-center">Action</th>
+                  <th className="px-4 py-2.5 font-semibold">Reason</th>
+                  <th className="px-2 py-2.5 w-8" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#1d232c]/60">
+              <tbody className="divide-y divide-[#18202d]">
                 {sheetRows.map((row) => {
                   const meta = verdictMeta(row.verdict);
                   const isSelected = selectedEntryId === row.primaryEntry.id;
@@ -1071,10 +1195,10 @@ export function StashScannerView() {
                       key={row.entryIds.join(',')}
                       onClick={() => !row.primaryEntry.manual && setSelectedEntryId(row.primaryEntry.id)}
                       className={`cursor-pointer transition-colors ${
-                        isSelected ? 'bg-[#d2af78]/12' : 'hover:bg-[#13171d]/80'
+                        isSelected ? 'bg-[#e5a95c]/12' : 'hover:bg-[#131926]'
                       }`}
                     >
-                      <td className="px-3 py-2">
+                      <td className="px-4 py-3">
                         <div className="flex items-center gap-2 min-w-[150px]">
                           {row.item ? (
                             <ItemTile item={row.item} size="sm" />

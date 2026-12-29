@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { getGameBundle, refreshPricesOnly } from './dataService';
@@ -21,6 +22,8 @@ import type { GameMode, PersistedAppState } from '../src/types/tarkov';
 const isSmokeTest = process.argv.includes('--smoke-test');
 const isOcrSmokeTest = process.argv.includes('--ocr-smoke-test');
 const isAuditStash = process.argv.includes('--audit-stash');
+const isAuditTasks = process.argv.includes('--audit-tasks');
+const isAuditScroll = process.argv.includes('--audit-scroll');
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL) || !app.isPackaged;
 
 let mainWindow: BrowserWindow | null = null;
@@ -38,7 +41,7 @@ function createMainWindow(): BrowserWindow {
     autoHideMenuBar: true,
     show: false,
     icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
-    title: 'Tarkov Tactical Companion',
+    title: 'Flare',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -55,15 +58,31 @@ function createMainWindow(): BrowserWindow {
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const auditQuery = isAuditStash
+    ? 'auditStash=1'
+    : isAuditTasks
+      ? 'auditTasks=1'
+      : isAuditScroll
+        ? 'auditScroll=1'
+        : '';
   if (devUrl && isDev) {
-    win.loadURL(isAuditStash ? `${devUrl}?auditStash=1` : devUrl);
+    win.loadURL(auditQuery ? `${devUrl}?${auditQuery}` : devUrl);
   } else {
     const rendererPath = path.join(__dirname, '..', '..', 'dist', 'index.html');
-    win.loadFile(rendererPath, isAuditStash ? { query: { auditStash: '1' } } : undefined);
+    win.loadFile(
+      rendererPath,
+      isAuditStash
+        ? { query: { auditStash: '1' } }
+        : isAuditTasks
+          ? { query: { auditTasks: '1' } }
+          : isAuditScroll
+            ? { query: { auditScroll: '1' } }
+            : undefined
+    );
   }
 
   win.once('ready-to-show', () => {
-    if (!isSmokeTest && !isAuditStash) {
+    if (!isSmokeTest && !isAuditStash && !isAuditTasks && !isAuditScroll) {
       win.show();
     }
   });
@@ -125,6 +144,51 @@ function createMainWindow(): BrowserWindow {
       win.webContents
         .executeJavaScript(`window.__AUDIT_STASH_FILES__ = ${filesJson};`)
         .catch(() => {});
+    });
+  }
+
+  if (isAuditTasks) {
+    const auditTimeout = setTimeout(async () => {
+      console.error('[audit-tasks] Timed out after 180s');
+      await shutdownOcrWorker().catch(() => {});
+      app.exit(1);
+    }, 180000);
+
+    win.webContents.on('console-message', async (_e, _level, message) => {
+      if (typeof message !== 'string') return;
+      if (message.startsWith('[audit-tasks]')) {
+        console.log(message);
+        if (message.startsWith('[audit-tasks] DONE')) {
+          clearTimeout(auditTimeout);
+          await shutdownOcrWorker().catch(() => {});
+          app.exit(message.includes('ERROR') ? 1 : 0);
+        }
+      }
+    });
+
+    win.webContents.once('did-finish-load', () => {
+      const filesJson = process.env.AUDIT_TASKS_FILES ?? '[]';
+      win.webContents
+        .executeJavaScript(`window.__AUDIT_TASKS_FILES__ = ${filesJson};`)
+        .catch(() => {});
+    });
+  }
+
+  if (isAuditScroll) {
+    const scrollTimeout = setTimeout(() => {
+      console.error('[audit-scroll] Timed out after 30s');
+      app.exit(1);
+    }, 30000);
+
+    win.webContents.on('console-message', (_e, _level, message) => {
+      if (typeof message !== 'string') return;
+      if (message.startsWith('[audit-scroll]')) {
+        console.log(message);
+        if (message.startsWith('[audit-scroll] DONE')) {
+          clearTimeout(scrollTimeout);
+          app.exit(message.includes('ERROR') ? 1 : 0);
+        }
+      }
     });
   }
 
@@ -230,11 +294,30 @@ function registerIpcHandlers(): void {
     return await logWatcher!.start(null);
   });
 
-  ipcMain.handle('game:syncTaskHistory', async (_event, maxSessions = 30) => {
-    return (await logWatcher?.syncHistoricalTasks(Number(maxSessions) || 30)) ?? {
-      events: [],
-      sessionsScanned: 0,
-    };
+  ipcMain.handle('game:syncTaskHistory', async (_event, maxSessions = 0) => {
+    const limit = Number.isFinite(Number(maxSessions)) ? Number(maxSessions) : 0;
+    return (
+      (await logWatcher?.syncHistoricalTasks(limit)) ?? {
+        events: [],
+        sessionsScanned: 0,
+        earliestSessionDate: null,
+        latestSessionDate: null,
+      }
+    );
+  });
+
+  ipcMain.handle('game:importTaskHistoryFromFolder', async () => {
+    const chosen = await logWatcher?.chooseLogsFolderForImport(mainWindow);
+    if (!chosen) {
+      return {
+        events: [],
+        sessionsScanned: 0,
+        earliestSessionDate: null,
+        latestSessionDate: null,
+        canceled: true,
+      };
+    }
+    return logWatcher!.syncHistoricalTasks(0, chosen);
   });
 
   ipcMain.handle('ocr:recognize', async (_event, pngDataUrl: string, digitsOnly = false) => {
@@ -293,7 +376,42 @@ function registerIpcHandlers(): void {
   });
 }
 
+function migrateLegacyUserData(): void {
+  try {
+    const currentDir = app.getPath('userData');
+    const legacyDir = path.join(app.getPath('appData'), 'tarkov-tactical-companion');
+    if (legacyDir === currentDir || !fs.existsSync(legacyDir)) return;
+    if (fs.existsSync(path.join(currentDir, 'profile-state.json'))) return;
+
+    fs.mkdirSync(currentDir, { recursive: true });
+
+    const legacyProfile = path.join(legacyDir, 'profile-state.json');
+    if (fs.existsSync(legacyProfile)) {
+      try {
+        fs.copyFileSync(legacyProfile, path.join(currentDir, 'profile-state.json'));
+      } catch {
+        // ignore individual copy errors
+      }
+    }
+
+    for (const sub of ['data-cache', 'icon-cache', 'tessdata-cache']) {
+      const src = path.join(legacyDir, sub);
+      const dst = path.join(currentDir, sub);
+      if (fs.existsSync(src) && !fs.existsSync(dst)) {
+        try {
+          fs.cpSync(src, dst, { recursive: true, force: false });
+        } catch {
+          // ignore individual cache copy errors
+        }
+      }
+    }
+  } catch {
+    // never block app startup on migration
+  }
+}
+
 app.whenReady().then(async () => {
+  migrateLegacyUserData();
   if (isOcrSmokeTest) {
     try {
       // Minimal valid 1x1 white PNG

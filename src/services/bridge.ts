@@ -9,6 +9,7 @@ import {
   type PersistedAppState,
   type PriceUpdatePayload,
   type RawScreenshotFile,
+  type TaskHistorySyncResult,
   type WatcherStatus,
 } from '../types/tarkov';
 
@@ -40,9 +41,8 @@ interface TarkovBridgeContract {
   getLogWatcherStatus: () => Promise<LogWatcherStatus>;
   chooseLogsFolder: () => Promise<{ status: LogWatcherStatus; changed: boolean }>;
   resetLogsFolder: () => Promise<LogWatcherStatus>;
-  syncTaskHistory: (
-    maxSessions?: number
-  ) => Promise<{ events: LiveTaskLogEvent[]; sessionsScanned: number }>;
+  syncTaskHistory: (maxSessions?: number) => Promise<TaskHistorySyncResult>;
+  importTaskHistoryFromFolder: () => Promise<TaskHistorySyncResult>;
   ocrRecognize: (
     pngDataUrl: string,
     digitsOnly?: boolean
@@ -72,7 +72,8 @@ declare global {
   }
 }
 
-const LOCAL_STORAGE_KEY = 'tarkov-tactical-companion-state-v1';
+const LOCAL_STORAGE_KEY = 'flare-state-v1';
+const LEGACY_LOCAL_STORAGE_KEY = 'tarkov-tactical-companion-state-v1';
 
 // Minimal fallback when opening the Vite renderer outside Electron (e.g. browser preview)
 const browserFallback: TarkovBridgeContract = {
@@ -87,7 +88,7 @@ const browserFallback: TarkovBridgeContract = {
   },
   loadState: async () => {
     try {
-      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY) ?? localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY);
       if (raw) return JSON.parse(raw) as PersistedAppState;
     } catch {
       // ignore
@@ -107,7 +108,7 @@ const browserFallback: TarkovBridgeContract = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `tarkov-companion-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `flare-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     return { ok: true, filePath: a.download };
@@ -190,7 +191,19 @@ const browserFallback: TarkovBridgeContract = {
     exists: false,
     activeSessionFolder: null,
   }),
-  syncTaskHistory: async () => ({ events: [], sessionsScanned: 0 }),
+  syncTaskHistory: async () => ({
+    events: [],
+    sessionsScanned: 0,
+    earliestSessionDate: null,
+    latestSessionDate: null,
+  }),
+  importTaskHistoryFromFolder: async () => ({
+    events: [],
+    sessionsScanned: 0,
+    earliestSessionDate: null,
+    latestSessionDate: null,
+    canceled: true,
+  }),
   ocrRecognize: async () => {
     throw new Error('Offline OCR requires the Electron desktop app.');
   },

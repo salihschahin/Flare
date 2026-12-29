@@ -31,14 +31,14 @@ export function EconomyView() {
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      <div className="shrink-0 px-5 pt-4 pb-3 border-b border-[#1d232c] bg-[#0f1318] flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#d2af78]">
-            {gameMode === 'pve' ? 'PvE Market Data' : 'PvP Market Data'}
-          </div>
-          <h1 className="text-lg font-bold text-[#e6e2d6] tracking-tight">Economy Hub</h1>
+      <div className="shrink-0 px-6 py-4 border-b border-[#1c2432] bg-[#0d1119] flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <h1 className="text-lg font-bold text-[#f2ede0] tracking-tight">Economy</h1>
+          <span className="px-2 py-0.5 rounded-full bg-[#151b26] border border-[#242e40] text-[11px] font-medium text-[#98a2b3]">
+            {gameMode === 'pve' ? 'PvE Market' : 'PvP Market'}
+          </span>
         </div>
-        <div className="flex items-center gap-1 p-1 rounded-md bg-[#0b0d10] border border-[#1d232c]">
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#090c12] border border-[#1e2636]">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -46,10 +46,10 @@ export function EconomyView() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
                   active
-                    ? 'bg-[#d2af78] text-[#0b0d10]'
-                    : 'text-[#9aa2b1] hover:text-[#e6e2d6] hover:bg-[#13171d]'
+                    ? 'bg-[#e5a95c] text-[#090b10]'
+                    : 'text-[#8e98aa] hover:text-[#ebe7dc] hover:bg-[#141a25]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -60,7 +60,7 @@ export function EconomyView() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-hidden">
         {activeTab === 'compare' && <PriceCompareTab focusItemId={focusItemId} />}
         {activeTab === 'keep-sell' && <KeepOrSellTab focusItemId={focusItemId} />}
         {activeTab === 'crafts-barters' && <CraftsBartersTab />}

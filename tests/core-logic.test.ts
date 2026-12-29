@@ -14,9 +14,25 @@ import {
   extractTaskItemRequirements,
 } from '../src/utils/economyEngine';
 import {
+  aggregateQuestItemsAndKeys,
+  applyBatchQuestUpdate,
+  applyLogTaskEventsToProfile,
   computeTaskStatuses,
+  getStrictUpstreamPrerequisites,
   getUpstreamPrerequisites,
 } from '../src/utils/questEngine';
+import { matchStoryChapterName } from '../src/data/storyChapters';
+import { normalizePersistedState } from '../src/utils/profileState';
+import {
+  classifyTraderTaskRowRgb,
+  detectHorizontalTextBands,
+  extractPartNumber,
+  extractRowStatusAndTrader,
+  matchQuestLineToTask,
+  normalizeQuestText,
+  parseImportedQuestProgressJson,
+  parseOperationalTimeRemainingMs,
+} from '../src/utils/questScreenshotScanner';
 import {
   buildDeduplicatedQuestSpots,
   clusterQuestSpotsByScreenDistance,
@@ -52,7 +68,7 @@ import {
   detectFloorForPosition,
   isPositionOnActiveFloor,
 } from '../src/utils/floorMatcher';
-import type { GameDataBundle, TarkovTask } from '../src/types/tarkov';
+import { createDefaultProfile, type GameDataBundle, type TarkovItem, type TarkovTask } from '../src/types/tarkov';
 import { selectBestInkBand } from '../src/utils/stashScanner';
 
 test('live json.tarkov.dev translation preserves objective.id while translating names and descriptions', async () => {
@@ -1393,4 +1409,453 @@ test('selectBestInkBand skips 1-2px top stash border slivers and trims disconnec
   assert.deepEqual(selectBestInkBand(ppRowInk, ppRowInk.length), { y0: 3, y1: 7 });
 
   assert.equal(selectBestInkBand([0, 0, 0, 0, 0, 0], 6), null);
+});
+
+test('getStrictUpstreamPrerequisites walks strict complete requirements without forcing active-allowed prereqs', () => {
+  const mkTask = (
+    id: string,
+    name: string,
+    reqs: Array<{ taskId: string; status: string[] }> = []
+  ): TarkovTask => ({
+    id,
+    name,
+    normalizedName: id,
+    traderId: 'prapor',
+    mapId: null,
+    minPlayerLevel: 1,
+    experience: 1000,
+    factionName: 'Any',
+    kappaRequired: true,
+    lightkeeperRequired: false,
+    restartable: false,
+    taskRequirements: reqs,
+    traderRequirements: [],
+    objectives: [],
+    neededKeys: [],
+    finishRewards: { traderStanding: [], items: [], offerUnlock: [], craftUnlock: [], traderUnlock: [] },
+  });
+
+  const t1 = mkTask('t1', 'Debut');
+  const t2 = mkTask('t2', 'Checking', [{ taskId: 't1', status: ['complete'] }]);
+  const t3 = mkTask('t3', 'Concurrent Side Quest');
+  const t4 = mkTask('t4', 'BP Depot', [
+    { taskId: 't2', status: ['complete'] },
+    { taskId: 't3', status: ['active', 'complete'] },
+  ]);
+
+  const byId = new Map([t1, t2, t3, t4].map((t) => [t.id, t]));
+  const strict = getStrictUpstreamPrerequisites('t4', byId).sort();
+  assert.deepEqual(strict, ['t1', 't2']);
+  assert.ok(!strict.includes('t3'));
+});
+
+test('applyLogTaskEventsToProfile filters by gameMode, preserves manual completions, cleans pins, and infers strict prereqs', () => {
+  const mkTask = (
+    id: string,
+    name: string,
+    reqs: Array<{ taskId: string; status: string[] }> = []
+  ): TarkovTask => ({
+    id,
+    name,
+    normalizedName: id,
+    traderId: 'prapor',
+    mapId: null,
+    minPlayerLevel: 1,
+    experience: 1000,
+    factionName: 'Any',
+    kappaRequired: true,
+    lightkeeperRequired: false,
+    restartable: false,
+    taskRequirements: reqs,
+    traderRequirements: [],
+    objectives: [],
+    neededKeys: [],
+    finishRewards: { traderStanding: [], items: [], offerUnlock: [], craftUnlock: [], traderUnlock: [] },
+  });
+
+  const t1 = mkTask('t1', 'Debut');
+  const t2 = mkTask('t2', 'Checking', [{ taskId: 't1', status: ['complete'] }]);
+  const t3 = mkTask('t3', 'Shootout Picnic', [{ taskId: 't2', status: ['complete'] }]);
+  const tManual = mkTask('tManual', 'Manual Done Quest');
+  const tPve = mkTask('tPve', 'PvE Only Event');
+  const byId = new Map([t1, t2, t3, tManual, tPve].map((t) => [t.id, t]));
+
+  const baseProfile = {
+    ...createDefaultProfile(),
+    completedTaskIds: ['tManual'],
+    activeTaskIds: ['t1'],
+    pinnedTaskIds: ['t1', 't3'],
+  };
+
+  const res = applyLogTaskEventsToProfile(
+    baseProfile,
+    [
+      { id: 'e1', taskId: 'tManual', status: 'started', timestamp: '2026-12-22 10:00:00', detectedAt: 100, gameMode: 'regular' },
+      { id: 'e2', taskId: 'tPve', status: 'finished', timestamp: '2026-12-22 11:00:00', detectedAt: 200, gameMode: 'pve' },
+      { id: 'e3', taskId: 't3', status: 'started', timestamp: '2026-12-23 12:00:00', detectedAt: 300, gameMode: 'regular' },
+      { id: 'e4', taskId: 't3', status: 'finished', timestamp: '2026-12-24 12:00:00', detectedAt: 400, gameMode: 'regular' },
+    ],
+    byId,
+    'regular'
+  );
+
+  assert.equal(res.skippedOtherModeCount, 1);
+  assert.ok(res.nextProfile.completedTaskIds.includes('tManual'));
+  assert.ok(!res.nextProfile.activeTaskIds.includes('tManual'));
+  assert.ok(!res.nextProfile.completedTaskIds.includes('tPve'));
+  // t3 finished -> t3, t2, t1 all completed; t1 & t3 removed from active and pinned
+  assert.ok(res.nextProfile.completedTaskIds.includes('t3'));
+  assert.ok(res.nextProfile.completedTaskIds.includes('t2'));
+  assert.ok(res.nextProfile.completedTaskIds.includes('t1'));
+  assert.equal(res.inferredCompletedCount, 2);
+  assert.deepEqual(res.nextProfile.activeTaskIds, []);
+  assert.deepEqual(res.nextProfile.pinnedTaskIds, []);
+});
+
+test('applyBatchQuestUpdate and aggregateQuestItemsAndKeys active_ingame scope work atomically', () => {
+  const mkTask = (
+    id: string,
+    name: string,
+    reqs: Array<{ taskId: string; status: string[] }> = [],
+    itemId?: string
+  ): TarkovTask => ({
+    id,
+    name,
+    normalizedName: id,
+    traderId: 'prapor',
+    mapId: null,
+    minPlayerLevel: 1,
+    experience: 1000,
+    factionName: 'Any',
+    kappaRequired: true,
+    lightkeeperRequired: false,
+    restartable: false,
+    taskRequirements: reqs,
+    traderRequirements: [],
+    objectives: itemId
+      ? [
+          {
+            id: `${id}-obj`,
+            description: `Find ${itemId}`,
+            type: 'giveItem',
+            optional: false,
+            count: 2,
+            foundInRaid: true,
+            mapIds: [],
+            zones: [],
+            itemId,
+            itemIds: [itemId],
+          },
+        ]
+      : [],
+    neededKeys: [],
+    finishRewards: { traderStanding: [], items: [], offerUnlock: [], craftUnlock: [], traderUnlock: [] },
+  });
+
+  const t1 = mkTask('t1', 'First Quest', [], 'itemA');
+  const t2 = mkTask('t2', 'Second Quest', [{ taskId: 't1', status: ['complete'] }], 'itemB');
+  const t3 = mkTask('t3', 'Unaccepted Unlocked Quest', [], 'itemC');
+  const byId = new Map([t1, t2, t3].map((t) => [t.id, t]));
+
+  const updated = applyBatchQuestUpdate(
+    createDefaultProfile(),
+    { markActiveIds: ['t2'], autoCompletePrereqs: true },
+    byId
+  );
+  assert.deepEqual(updated.nextProfile.activeTaskIds, ['t2']);
+  assert.deepEqual(updated.nextProfile.completedTaskIds, ['t1']);
+  assert.equal(updated.inferredCompletedCount, 1);
+
+  const mkItem = (id: string): TarkovItem => ({
+    id,
+    name: id,
+    shortName: id,
+    normalizedName: id,
+    description: '',
+    width: 1,
+    height: 1,
+    weight: 0.1,
+    basePrice: 1000,
+    types: [],
+    categories: [],
+    categoryNames: [],
+    lastLowPrice: 1000,
+    avg24hPrice: 1000,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 1,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const statuses = computeTaskStatuses([t1, t2, t3], updated.nextProfile);
+  const activeOnlyAgg = aggregateQuestItemsAndKeys(
+    { tasks: [t1, t2, t3], items: { itemA: mkItem('itemA'), itemB: mkItem('itemB'), itemC: mkItem('itemC') } },
+    updated.nextProfile,
+    statuses,
+    'active_ingame'
+  );
+  assert.deepEqual(
+    activeOnlyAgg.items.map((x) => x.itemId),
+    ['itemB']
+  );
+
+  const allUnlockedAgg = aggregateQuestItemsAndKeys(
+    { tasks: [t1, t2, t3], items: { itemA: mkItem('itemA'), itemB: mkItem('itemB'), itemC: mkItem('itemC') } },
+    updated.nextProfile,
+    statuses,
+    'active'
+  );
+  assert.deepEqual(
+    allUnlockedAgg.items.map((x) => x.itemId).sort(),
+    ['itemB', 'itemC']
+  );
+});
+
+test('questScreenshotScanner parses rows, enforces strict part numbers, detects bands, and imports TarkovTracker JSON', () => {
+  assert.equal(extractPartNumber('Health Care Privacy - Part 2'), 2);
+  assert.equal(extractPartNumber('Gunsmith - Part IV'), 4);
+  assert.equal(extractPartNumber('Shootout Picnic'), null);
+  assert.equal(normalizeQuestText('Gunsmith - Part IV'), 'gunsmith part 4');
+
+  const rowInfo = extractRowStatusAndTrader('Shootout Picnic Prapor Woods Active');
+  assert.equal(rowInfo.cleanedTitle, 'Shootout Picnic');
+  assert.equal(rowInfo.traderHint, 'prapor');
+  assert.equal(rowInfo.detectedStatus, 'active');
+
+  const readyInfo = extractRowStatusAndTrader('Bad Rep Evidence Prapor Customs Ready to Complete');
+  assert.equal(readyInfo.cleanedTitle, 'Bad Rep Evidence');
+  assert.equal(readyInfo.detectedStatus, 'ready');
+
+  const mkTask = (id: string, name: string, traderId: string): TarkovTask => ({
+    id,
+    name,
+    normalizedName: id,
+    traderId,
+    mapId: null,
+    minPlayerLevel: 1,
+    experience: 1000,
+    factionName: 'Any',
+    kappaRequired: true,
+    lightkeeperRequired: false,
+    restartable: false,
+    taskRequirements: [],
+    traderRequirements: [],
+    objectives: [],
+    neededKeys: [],
+    finishRewards: { traderStanding: [], items: [], offerUnlock: [], craftUnlock: [], traderUnlock: [] },
+  });
+
+  const traders = {
+    prapor: { id: 'prapor', name: 'Prapor', normalizedName: 'prapor', description: '', currency: 'RUB', levels: [] },
+    therapist: { id: 'therapist', name: 'Therapist', normalizedName: 'therapist', description: '', currency: 'RUB', levels: [] },
+    mechanic: { id: 'mechanic', name: 'Mechanic', normalizedName: 'mechanic', description: '', currency: 'RUB', levels: [] },
+  };
+  const tasks = [
+    mkTask('hcp1', 'Health Care Privacy - Part 1', 'therapist'),
+    mkTask('hcp2', 'Health Care Privacy - Part 2', 'therapist'),
+    mkTask('gs1', 'Gunsmith - Part 1', 'mechanic'),
+    mkTask('gs10', 'Gunsmith - Part 10', 'mechanic'),
+    mkTask('shoot', 'Shootout Picnic', 'prapor'),
+  ];
+
+  // Exact + noisy OCR match
+  const m1 = matchQuestLineToTask('Shoolout Picnic Prapor Woods Active', tasks, traders);
+  assert.equal(m1?.taskId, 'shoot');
+  assert.equal(m1?.detectedStatus, 'active');
+
+  // Strict Part number disambiguation
+  const mPart1 = matchQuestLineToTask('Health Care Privacy - Part 1 Therapist Completed', tasks, traders);
+  assert.equal(mPart1?.taskId, 'hcp1');
+  assert.equal(mPart1?.detectedStatus, 'completed');
+
+  const mPart2 = matchQuestLineToTask('Health Care Privacy - Part 2 Therapist Active', tasks, traders);
+  assert.equal(mPart2?.taskId, 'hcp2');
+
+  // Part 3 does not exist -> must NOT fuzzy-match Part 1 or Part 2
+  assert.equal(matchQuestLineToTask('Health Care Privacy - Part 3 Therapist Active', tasks, traders), null);
+
+  // Header noise rejected
+  assert.equal(matchQuestLineToTask('QUEST TRADER LOCATION STATUS', tasks, traders), null);
+
+  // Horizontal text band detector
+  const rowInk = new Uint16Array([
+    0, 0, 20, 25, 22, 0, 24, 21, 18, 19, 15, 0, 0, 0, 0, 5, 0, 0, 0, 22, 24, 26, 25, 20, 18, 19, 16, 0,
+  ]);
+  const bands = detectHorizontalTextBands(rowInk, 7, 30, 10);
+  assert.deepEqual(bands, [
+    { y0: 2, y1: 10 },
+    { y0: 19, y1: 26 },
+  ]);
+
+  // JSON progress import (TarkovTracker v2 & v3 + Companion backup)
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const ttV2 = parseImportedQuestProgressJson(
+    JSON.stringify({ tasks: { hcp1: { complete: true }, gs1: { active: true }, unknownId: { complete: true } } }),
+    byId
+  );
+  assert.deepEqual(ttV2.completedTaskIds, ['hcp1']);
+  assert.deepEqual(ttV2.activeTaskIds, ['gs1']);
+  assert.equal(ttV2.ignoredCount, 1);
+
+  const ttV3 = parseImportedQuestProgressJson(
+    JSON.stringify({ data: { tasksProgress: [{ id: 'shoot', complete: true }, { id: 'gs10', active: true }] } }),
+    byId
+  );
+  assert.deepEqual(ttV3.completedTaskIds, ['shoot']);
+  assert.deepEqual(ttV3.activeTaskIds, ['gs10']);
+});
+
+test('EFT 1.4 active! status parsing and Story Chapter title matching work accurately', () => {
+  const s1 = extractRowStatusAndTrader('Debtor Streets of Tarkov activel');
+  assert.equal(s1.cleanedTitle, 'Debtor');
+  assert.equal(s1.detectedStatus, 'active');
+
+  const s2 = extractRowStatusAndTrader('Christmas Dinner Any location active!');
+  assert.equal(s2.cleanedTitle, 'Christmas Dinner');
+  assert.equal(s2.detectedStatus, 'active');
+
+  const s3 = extractRowStatusAndTrader('Bad Rep Evidence Customs complete!');
+  assert.equal(s3.cleanedTitle, 'Bad Rep Evidence');
+  assert.equal(s3.detectedStatus, 'completed');
+
+  const s4 = extractRowStatusAndTrader('Checking Available');
+  assert.equal(s4.cleanedTitle, 'Checking');
+  assert.equal(s4.detectedStatus, 'available');
+
+  assert.equal(matchStoryChapterName('Tour')?.chapterId, 'story-tour');
+  assert.equal(matchStoryChapterName('CHAPTER Batya')?.chapterId, 'story-batya');
+  assert.equal(matchStoryChapterName('Batya a')?.chapterId, 'story-batya');
+  assert.equal(matchStoryChapterName('Falling Sk1es')?.chapterId, 'story-falling-skies');
+  assert.equal(matchStoryChapterName('The Cultists')?.chapterId, 'story-they-are-already-here');
+
+  // Verify Bender Ill/II OCR confusion matches Ill-Wisher cleanly
+  const illMatch = matchQuestLineToTask(
+    'II-Wisher',
+    [
+      {
+        id: 'ill',
+        name: 'Ill-Wisher',
+        normalizedName: 'ill-wisher',
+        traderId: 'mechanic',
+        mapId: null,
+        minPlayerLevel: 1,
+        experience: 1000,
+        factionName: 'Any',
+        kappaRequired: false,
+        lightkeeperRequired: false,
+        restartable: false,
+        taskRequirements: [],
+        traderRequirements: [],
+        objectives: [],
+        neededKeys: [],
+        finishRewards: { traderStanding: [], items: [], offerUnlock: [], craftUnlock: [], traderUnlock: [] },
+      },
+    ],
+    {}
+  );
+  assert.equal(illMatch?.taskId, 'ill');
+
+  const custom = matchStoryChapterName('Future Chapter Alpha');
+  assert.equal(custom?.knownCatalogMatch, false);
+  assert.equal(custom?.title, 'Future Chapter Alpha');
+  assert.equal(matchStoryChapterName('CHAPTER'), null);
+});
+
+test('classifyTraderTaskRowRgb distinguishes EFT 1.4 blue completed vs brown/orange active rows and parses operational timers', () => {
+  // Exact RGBs sampled from real 2560x1440 EFT 1.4 Trader Tasks screenshot (2026-12-29[03-07] (0).png)
+  assert.equal(classifyTraderTaskRowRgb(14.3, 25.2, 31.0), 'completed'); // Debut (blue)
+  assert.equal(classifyTraderTaskRowRgb(15.7, 26.9, 32.6), 'completed'); // Shooting Cans (blue)
+  assert.equal(classifyTraderTaskRowRgb(33.1, 23.8, 9.7), 'active'); // Bad Rep Evidence (brown/orange)
+  assert.equal(classifyTraderTaskRowRgb(34.6, 25.3, 12.3), 'active'); // Search Mission (brown/orange)
+  assert.equal(classifyTraderTaskRowRgb(1.3, 2.0, 1.0), 'available'); // LOYALTY LEVEL 1 header / dark neutral
+  assert.equal(classifyTraderTaskRowRgb(4.4, 5.7, 5.3), 'available'); // LOYALTY LEVEL 2 header
+  assert.equal(classifyTraderTaskRowRgb(16, 40, 20), 'ready'); // Green ready-to-complete
+  assert.equal(classifyTraderTaskRowRgb(45, 16, 16), 'failed'); // Red failed
+  assert.equal(classifyTraderTaskRowRgb(190, 185, 170), 'unknown'); // Highlighted cream selected row
+
+  const weekly1 = parseOperationalTimeRemainingMs('6d 14:22:10');
+  assert.equal(weekly1?.cadence, 'weekly');
+  assert.equal(weekly1?.label, '6d 14h');
+
+  const weekly2 = parseOperationalTimeRemainingMs('5d 12h');
+  assert.equal(weekly2?.cadence, 'weekly');
+
+  const daily1 = parseOperationalTimeRemainingMs('23:15:40');
+  assert.equal(daily1?.cadence, 'daily');
+  assert.equal(daily1?.label, '23h 15m');
+
+  const daily2 = parseOperationalTimeRemainingMs('14h 30m');
+  assert.equal(daily2?.cadence, 'daily');
+
+  assert.equal(parseOperationalTimeRemainingMs('Bad Rep Evidence'), null);
+});
+
+test('normalizePersistedState preserves storyChapters and operationalTasks while filtering malformed entries', () => {
+  const now = Date.now();
+  const state = normalizePersistedState({
+    version: 1,
+    activeGameMode: 'regular',
+    profiles: {
+      regular: {
+        playerLevel: 24,
+        faction: 'BEAR',
+        completedTaskIds: ['t1'],
+        storyChapters: {
+          'story-batya': {
+            chapterId: 'story-batya',
+            title: 'Batya',
+            status: 'active',
+            mainObjectives: [
+              { text: 'Locate the Ryabina outpost', completed: true },
+              { text: '   ', completed: false },
+            ],
+            optionalObjectives: [{ text: 'Obtain dogtag of one of the Bogatyrs', completed: false }],
+            updatedAt: now,
+          },
+          broken: { chapterId: 'broken', title: '' },
+        },
+        operationalTasks: [
+          {
+            id: 'op-1',
+            title: 'Weekly Elimination',
+            cadence: 'weekly',
+            traderName: 'Prapor',
+            location: 'Customs',
+            status: 'active',
+            expiresAt: now + 3600_000,
+            notes: '20 scavs',
+            updatedAt: now,
+          },
+          {
+            id: 'op-2',
+            title: 'Daily Extract',
+            cadence: 'daily',
+            status: 'completed',
+            expiresAt: null,
+            updatedAt: now,
+          },
+          { id: '', title: 'Invalid empty id' },
+          { id: 'op-1', title: 'Duplicate id ignored' },
+        ],
+      },
+    },
+  });
+
+  const reg = state.profiles.regular;
+  assert.equal(reg.playerLevel, 24);
+  assert.equal(reg.faction, 'BEAR');
+  assert.ok(reg.storyChapters?.['story-batya']);
+  assert.equal(reg.storyChapters?.['story-batya'].mainObjectives.length, 1);
+  assert.equal(reg.storyChapters?.['story-batya'].mainObjectives[0].completed, true);
+  assert.equal(reg.storyChapters?.['story-batya'].optionalObjectives.length, 1);
+  assert.equal(reg.storyChapters?.['broken'], undefined);
+  assert.equal(reg.operationalTasks?.length, 2);
+  assert.equal(reg.operationalTasks?.[0].cadence, 'weekly');
+  assert.equal(reg.operationalTasks?.[0].traderName, 'Prapor');
+  assert.equal(reg.operationalTasks?.[1].expiresAt, null);
+  assert.equal(reg.operationalTasks?.[1].status, 'completed');
 });

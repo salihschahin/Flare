@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { app, dialog, type BrowserWindow } from 'electron';
-import type { LiveGameState, LiveTaskLogEvent, LogWatcherStatus } from '../src/types/tarkov';
+import type {
+  GameMode,
+  LiveGameState,
+  LiveTaskLogEvent,
+  LogWatcherStatus,
+  TaskHistorySyncResult,
+} from '../src/types/tarkov';
 import {
   createInitialLiveGameState,
   parseApplicationLogChunk,
@@ -245,14 +251,18 @@ export class LogWatcherService {
     }, 5000);
   }
 
-  private async findSessionFolders(limit = 30): Promise<Array<{ name: string; fullPath: string; mtimeMs: number }>> {
-    if (!this.activeDir || !fs.existsSync(this.activeDir)) return [];
+  private async findSessionFolders(
+    limit = 0,
+    targetDir?: string
+  ): Promise<Array<{ name: string; fullPath: string; mtimeMs: number }>> {
+    const dir = targetDir ?? this.activeDir;
+    if (!dir || !fs.existsSync(dir)) return [];
     try {
-      const entries = await fsp.readdir(this.activeDir, { withFileTypes: true });
+      const entries = await fsp.readdir(dir, { withFileTypes: true });
       const dirs: Array<{ name: string; fullPath: string; mtimeMs: number }> = [];
       for (const e of entries) {
         if (!e.isDirectory() || !e.name.startsWith('log_')) continue;
-        const fullPath = path.join(this.activeDir, e.name);
+        const fullPath = path.join(dir, e.name);
         try {
           const st = await fsp.stat(fullPath);
           dirs.push({ name: e.name, fullPath, mtimeMs: st.mtimeMs });
@@ -261,10 +271,50 @@ export class LogWatcherService {
         }
       }
       dirs.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      return dirs.slice(0, limit);
+      return limit > 0 ? dirs.slice(0, limit) : dirs;
     } catch {
       return [];
     }
+  }
+
+  private extractSessionDateLabel(folderName: string, mtimeMs: number): string {
+    const m = /^log_(\d{4})\.(\d{2})\.(\d{2})/.exec(folderName);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    return new Date(mtimeMs).toISOString().slice(0, 10);
+  }
+
+  private async detectSessionMode(sessionPath: string, files: string[]): Promise<GameMode | null> {
+    // Prefer application_*.log `Session mode:` line
+    for (const f of files) {
+      const lower = f.toLowerCase();
+      if (!lower.includes('application') || !lower.endsWith('.log')) continue;
+      try {
+        const content = await fsp.readFile(path.join(sessionPath, f), 'utf8');
+        const m = /Session mode:\s*([^\s|]+)/i.exec(content);
+        if (m) {
+          const raw = m[1].toLowerCase();
+          if (raw === 'pve') return 'pve';
+          if (raw === 'regular' || raw === 'pvp') return 'regular';
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // Fallback: inspect backend_*.log gateway URLs (`gw-pve` vs `gw-pvp`)
+    for (const f of files) {
+      const lower = f.toLowerCase();
+      if (!lower.includes('backend') || !lower.endsWith('.log')) continue;
+      try {
+        const content = await fsp.readFile(path.join(sessionPath, f), 'utf8');
+        if (/gw-pve\.escapefromtarkov\.com|vhost=pve/i.test(content)) return 'pve';
+        if (/gw-pvp\.escapefromtarkov\.com|vhost=pvp/i.test(content)) return 'regular';
+      } catch {
+        // ignore
+      }
+    }
+
+    return null;
   }
 
   private async attachLatestSession(initial: boolean): Promise<void> {
@@ -414,25 +464,45 @@ export class LogWatcherService {
     }
   }
 
-  async syncHistoricalTasks(maxSessions = 30): Promise<{ events: LiveTaskLogEvent[]; sessionsScanned: number }> {
-    const sessions = await this.findSessionFolders(maxSessions);
+  async syncHistoricalTasks(maxSessions = 0, targetDir?: string): Promise<TaskHistorySyncResult> {
+    const dir = targetDir ?? this.activeDir;
+    const sessions = await this.findSessionFolders(maxSessions, targetDir);
     // Process oldest -> newest so chronological task state resolves cleanly
     const ordered = [...sessions].reverse();
     const events: LiveTaskLogEvent[] = [];
     const dedupe = new Set<string>();
 
+    const earliestSessionDate =
+      ordered.length > 0 ? this.extractSessionDateLabel(ordered[0].name, ordered[0].mtimeMs) : null;
+    const latestSessionDate =
+      ordered.length > 0
+        ? this.extractSessionDateLabel(
+            ordered[ordered.length - 1].name,
+            ordered[ordered.length - 1].mtimeMs
+          )
+        : null;
+
     for (const session of ordered) {
       const files = await fsp.readdir(session.fullPath).catch(() => [] as string[]);
-      for (const f of files) {
-        if (!f.toLowerCase().includes('notifications') || !f.toLowerCase().endsWith('.log')) continue;
+      const notifFiles = files.filter(
+        (f) => f.toLowerCase().includes('notifications') && f.toLowerCase().endsWith('.log')
+      );
+      if (notifFiles.length === 0) continue;
+
+      const sessionMode = await this.detectSessionMode(session.fullPath, files);
+      for (const f of notifFiles) {
         const fullPath = path.join(session.fullPath, f);
         try {
           const content = await fsp.readFile(fullPath, 'utf8');
           const parsed = parseNotificationsLogChunk(content);
           for (const ev of parsed.taskEvents) {
-            if (dedupe.has(ev.id)) continue;
-            dedupe.add(ev.id);
-            events.push(ev);
+            const key = `${sessionMode ?? 'any'}:${ev.id}`;
+            if (dedupe.has(key)) continue;
+            dedupe.add(key);
+            events.push({
+              ...ev,
+              gameMode: sessionMode,
+            });
           }
         } catch {
           // ignore unreadable file
@@ -441,7 +511,33 @@ export class LogWatcherService {
     }
 
     events.sort((a, b) => a.detectedAt - b.detectedAt);
-    return { events, sessionsScanned: ordered.length };
+    return {
+      events,
+      sessionsScanned: ordered.length,
+      earliestSessionDate,
+      latestSessionDate,
+      directory: dir,
+    };
+  }
+
+  async chooseLogsFolderForImport(win: BrowserWindow | null): Promise<string | null> {
+    const defaultPath =
+      this.activeDir && fs.existsSync(this.activeDir) ? this.activeDir : app.getPath('documents');
+    const result = win
+      ? await dialog.showOpenDialog(win, {
+          title: 'Select Older / Archived EFT Logs Folder',
+          defaultPath,
+          properties: ['openDirectory'],
+        })
+      : await dialog.showOpenDialog({
+          title: 'Select Older / Archived EFT Logs Folder',
+          properties: ['openDirectory'],
+        });
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0];
   }
 
   async chooseFolder(win: BrowserWindow | null): Promise<string | null> {

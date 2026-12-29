@@ -3,6 +3,7 @@ import L from 'leaflet';
 import {
   ArrowRightLeft,
   Camera,
+  ChevronDown,
   ClipboardPaste,
   Compass,
   Crosshair,
@@ -12,6 +13,7 @@ import {
   Shield,
   X,
 } from 'lucide-react';
+import { PopoverMenu } from '../../components/PopoverMenu';
 import { useApp } from '../../state/AppContext';
 import type { Vec3 } from '../../types/tarkov';
 import { evaluateItemEconomy, formatRubles } from '../../utils/economyEngine';
@@ -1044,7 +1046,7 @@ export function MapsView() {
   const handlePasteSubmit = () => {
     const parsed = parseTarkovScreenshotFilename(pasteInput, { source: 'manual' });
     if (!parsed) {
-      showToast('Could not parse coordinates. Paste a PrintScreen filename or "X, Y, Z".', 'error');
+      showToast('Could not parse coordinates. Paste an EFT screenshot filename or "X, Y, Z".', 'error');
       return;
     }
     const candidates = guessMapsContainingPoint(parsed.position.x, parsed.position.z);
@@ -1088,7 +1090,7 @@ export function MapsView() {
   return (
     <div className="h-full flex flex-col overflow-hidden">
       {/* Top Map Selector Strip */}
-      <div className="shrink-0 px-3 py-2 border-b border-[#1d232c] bg-[#0f1318] flex items-center gap-1.5 overflow-x-auto">
+      <div className="shrink-0 px-4 py-2.5 border-b border-[#1c2432] bg-[#0d1119] flex items-center gap-2 overflow-x-auto">
         {allConfigs.map((cfg) => {
           const entity = getCanonicalMapEntity(cfg.key, bundle.maps);
           const variantIdsForTab = getVariantMapIds(cfg.key, bundle.maps);
@@ -1107,17 +1109,17 @@ export function MapsView() {
             <button
               key={cfg.key}
               onClick={() => setSelectedMapKey(cfg.key)}
-              className={`px-2.5 py-1.5 rounded text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 border transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 border transition-colors ${
                 isSelected
-                  ? 'bg-[#d2af78] border-[#d2af78] text-[#0b0d10]'
-                  : 'bg-[#13171d] border-[#1d232c] text-[#9aa2b1] hover:text-[#e6e2d6] hover:border-[#2d3542]'
+                  ? 'bg-[#e5a95c] border-[#e5a95c] text-[#090b10]'
+                  : 'bg-[#121722] border-[#1e2636] text-[#98a2b3] hover:text-[#ebe7dc] hover:border-[#2a3548]'
               }`}
             >
               <span>{entity?.name ?? cfg.key}</span>
               {activeCount > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num ${
-                    isSelected ? 'bg-[#0b0d10]/20 text-[#0b0d10]' : 'bg-[#d2af78]/20 text-[#d2af78]'
+                  className={`px-1.5 rounded-full text-[10px] font-mono-num ${
+                    isSelected ? 'bg-[#090b10]/20 text-[#090b10]' : 'bg-[#e5a95c]/16 text-[#e5a95c]'
                   }`}
                 >
                   {activeCount}
@@ -1129,41 +1131,18 @@ export function MapsView() {
       </div>
 
       {/* Main Map Area + Drawers */}
-      <div className="flex-1 flex overflow-hidden relative">
-        <div className="flex-1 relative overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        <div className="flex-1 min-h-0 relative overflow-hidden">
           <div ref={mapContainerRef} className="w-full h-full z-0" />
 
-          {/* Floating Map Controls (Top Left) */}
-          <div className="absolute top-3 left-14 z-10 flex flex-wrap items-center gap-2 max-w-[calc(100%-160px)]">
-            {/* Tile / SVG toggle */}
-            {mapConfig.tilePath && mapConfig.svgPath && (
-              <div className="flex p-0.5 rounded bg-[#13171d]/95 border border-[#2d3542] shadow-lg">
-                <button
-                  onClick={() => setMapStyle('tile')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
-                    mapStyle === 'tile' ? 'bg-[#d2af78] text-[#0b0d10]' : 'text-[#9aa2b1] hover:text-[#e6e2d6]'
-                  }`}
-                >
-                  Satellite
-                </button>
-                <button
-                  onClick={() => setMapStyle('svg')}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold ${
-                    mapStyle === 'svg' ? 'bg-[#d2af78] text-[#0b0d10]' : 'text-[#9aa2b1] hover:text-[#e6e2d6]'
-                  }`}
-                >
-                  Vector
-                </button>
-              </div>
-            )}
-
-            {/* Floor Switcher */}
+          {/* Floating Map Controls (Top Left) — Floor Switcher + Consolidated Layers & View */}
+          <div className="absolute top-3.5 left-14 z-10 flex flex-wrap items-center gap-2 max-w-[calc(100%-220px)]">
             {mapConfig.layers && mapConfig.layers.length > 0 && (
-              <div className="flex items-center p-0.5 rounded bg-[#13171d]/95 border border-[#2d3542] shadow-lg">
+              <div className="flex items-center p-1 rounded-lg bg-[#10151f]/90 backdrop-blur-md border border-[#263144] shadow-lg">
                 <button
                   onClick={() => setActiveFloor('BASE')}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold ${
-                    activeFloor === 'BASE' ? 'bg-[#252e3d] text-[#d2af78]' : 'text-[#9aa2b1]'
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    activeFloor === 'BASE' ? 'bg-[#222c3e] text-[#f0be7a]' : 'text-[#98a2b3] hover:text-[#ebe7dc]'
                   }`}
                 >
                   Main
@@ -1174,8 +1153,8 @@ export function MapsView() {
                     <button
                       key={l.name}
                       onClick={() => setActiveFloor(l.name)}
-                      className={`px-2 py-1 rounded text-[11px] font-semibold ${
-                        activeFloor === l.name ? 'bg-[#252e3d] text-[#d2af78]' : 'text-[#9aa2b1]'
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                        activeFloor === l.name ? 'bg-[#222c3e] text-[#f0be7a]' : 'text-[#98a2b3] hover:text-[#ebe7dc]'
                       }`}
                     >
                       {l.name}
@@ -1184,90 +1163,129 @@ export function MapsView() {
               </div>
             )}
 
-            {/* Quest Filter Mode (Active Only by default) */}
-            <div className="flex items-center p-0.5 rounded bg-[#13171d]/95 border border-[#2d3542] shadow-lg">
-              {(
-                [
-                  ['active_only', `Active (${profile.activeTaskIds.length})`],
-                  ['available', 'Unlocked'],
-                  ['all', 'All'],
-                ] as const
-              ).map(([mode, label]) => (
+            <PopoverMenu
+              align="left"
+              widthClass="w-68"
+              open={layerMenuOpen}
+              onOpenChange={setLayerMenuOpen}
+              trigger={({ open, toggle }) => (
                 <button
-                  key={mode}
-                  onClick={() => {
-                    setQuestFilterMode(mode);
-                    setLayers((prev) => ({
-                      ...prev,
-                      allQuests: mode === 'all',
-                      activeQuests: true,
-                    }));
-                  }}
-                  className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${
-                    questFilterMode === mode
-                      ? mode === 'active_only'
-                        ? 'bg-emerald-500/25 text-emerald-300'
-                        : 'bg-[#252e3d] text-[#d2af78]'
-                      : 'text-[#9aa2b1] hover:text-[#e6e2d6]'
+                  onClick={toggle}
+                  className={`h-9 px-3 rounded-lg backdrop-blur-md border text-xs font-semibold flex items-center gap-2 shadow-lg transition-colors ${
+                    open
+                      ? 'bg-[#1a2232]/95 border-[#e5a95c]/50 text-[#f2ede0]'
+                      : 'bg-[#10151f]/90 hover:bg-[#161e2d]/95 border-[#263144] text-[#ebe7dc]'
                   }`}
                 >
-                  {label}
+                  <Layers className="w-3.5 h-3.5 text-[#e5a95c]" />
+                  <span>Layers &amp; View</span>
+                  <ChevronDown className={`w-3.5 h-3.5 text-[#667085] transition-transform ${open ? 'rotate-180' : ''}`} />
                 </button>
-              ))}
-            </div>
-
-            {/* Layers Dropdown */}
-            <div className="relative">
-              <button
-                onClick={() => setLayerMenuOpen((o) => !o)}
-                className="h-8 px-2.5 rounded bg-[#13171d]/95 hover:bg-[#1a2029] border border-[#2d3542] text-xs font-semibold text-[#e6e2d6] flex items-center gap-1.5 shadow-lg"
-              >
-                <Layers className="w-3.5 h-3.5 text-[#d2af78]" />
-                Layers
-              </button>
-              {layerMenuOpen && (
-                <div className="absolute left-0 top-9 w-56 rounded-md bg-[#13171d] border border-[#2d3542] shadow-2xl p-2 space-y-1 z-30">
-                  {(
-                    [
-                      ['activeQuests', 'Active Quests'],
-                      ['allQuests', 'All Remaining Quests'],
-                      ['extractPmc', 'PMC & Co-op Extracts'],
-                      ['extractScav', 'Scav Extracts'],
-                      ['transits', 'Map-to-Map Transits'],
-                      ['bosses', 'Boss Spawns'],
-                      ['locks', 'Locked Doors / Keys'],
-                      ['spawns', 'PMC Spawns'],
-                      ['labels', 'Callout Labels'],
-                      ['playerPin', 'Player Screenshot Pin'],
-                    ] as Array<[MarkerLayerKey, string]>
-                  ).map(([k, label]) => (
-                    <label
-                      key={k}
-                      className="flex items-center gap-2 px-2 py-1 rounded hover:bg-[#1a2029] text-xs text-[#e6e2d6] cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={layers[k]}
-                        onChange={(e) => setLayers((prev) => ({ ...prev, [k]: e.target.checked }))}
-                        className="accent-[#d2af78]"
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-
-                  <div className="pt-2 mt-1.5 border-t border-[#1f2632]">
-                    <div className="px-2 pb-1 text-[9.5px] font-bold uppercase tracking-wider text-[#656e7d]">
-                      Extract Icon Legend
+              )}
+            >
+              {() => (
+                <div className="p-3.5 space-y-3.5 max-h-[75vh] overflow-y-auto">
+                  {mapConfig.tilePath && mapConfig.svgPath && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-[#98a2b3]">Map Style</div>
+                      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0a0d14] border border-[#1e2636]">
+                        <button
+                          onClick={() => setMapStyle('tile')}
+                          className={`py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                            mapStyle === 'tile' ? 'bg-[#e5a95c] text-[#090b10]' : 'text-[#8e98aa] hover:text-[#ebe7dc]'
+                          }`}
+                        >
+                          Satellite
+                        </button>
+                        <button
+                          onClick={() => setMapStyle('svg')}
+                          className={`py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                            mapStyle === 'svg' ? 'bg-[#e5a95c] text-[#090b10]' : 'text-[#8e98aa] hover:text-[#ebe7dc]'
+                          }`}
+                        >
+                          Vector
+                        </button>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-1 gap-0.5 px-1">
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-semibold text-[#98a2b3]">Quest Markers</div>
+                    <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0a0d14] border border-[#1e2636]">
+                      {(
+                        [
+                          ['active_only', `Active (${profile.activeTaskIds.length})`],
+                          ['available', 'Unlocked'],
+                          ['all', 'All'],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          onClick={() => {
+                            setQuestFilterMode(mode);
+                            setLayers((prev) => ({
+                              ...prev,
+                              allQuests: mode === 'all',
+                              activeQuests: true,
+                            }));
+                          }}
+                          className={`py-1.5 px-1 rounded-md text-[11px] font-semibold transition-colors ${
+                            questFilterMode === mode
+                              ? mode === 'active_only'
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-[#222c3e] text-[#f0be7a]'
+                              : 'text-[#8e98aa] hover:text-[#ebe7dc]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[#1e2636] space-y-1">
+                    {(
+                      [
+                        ['activeQuests', 'Active Quests'],
+                        ['allQuests', 'All Remaining Quests'],
+                        ['extractPmc', 'PMC & Co-op Extracts'],
+                        ['extractScav', 'Scav Extracts'],
+                        ['transits', 'Map-to-Map Transits'],
+                        ['bosses', 'Boss Spawns'],
+                        ['locks', 'Locked Doors / Keys'],
+                        ['spawns', 'PMC Spawns'],
+                        ['labels', 'Callout Labels'],
+                        ['playerPin', 'Player Screenshot Pin'],
+                      ] as Array<[MarkerLayerKey, string]>
+                    ).map(([k, label]) => (
+                      <label
+                        key={k}
+                        className="flex items-center gap-2.5 px-2 py-1.5 rounded-lg hover:bg-[#1a2232] text-xs text-[#ebe7dc] cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={layers[k]}
+                          onChange={(e) => setLayers((prev) => ({ ...prev, [k]: e.target.checked }))}
+                          className="accent-[#e5a95c]"
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[#1e2636]">
+                    <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#667085]">
+                      Extract Legend
+                    </div>
+                    <div className="grid grid-cols-1 gap-1 px-1">
                       {EXTRACT_LEGEND_ITEMS.map((item) => (
-                        <div key={item.kind} className="flex items-center gap-2 px-1 py-0.5 text-[10.5px]">
+                        <div key={item.kind} className="flex items-center gap-2 px-1 py-0.5 text-[11px]">
                           <span
                             className="w-5 h-5 rounded flex items-center justify-center shrink-0"
                             style={{ background: item.bg, border: `1px solid ${item.border}` }}
                             dangerouslySetInnerHTML={{ __html: item.svg }}
                           />
-                          <span style={{ color: item.color }} className="font-semibold">
+                          <span style={{ color: item.color }} className="font-medium">
                             {item.label}
                           </span>
                         </div>
@@ -1276,47 +1294,47 @@ export function MapsView() {
                   </div>
                 </div>
               )}
-            </div>
+            </PopoverMenu>
           </div>
 
           {/* Floating Right Action Controls */}
-          <div className="absolute top-3 right-3 z-10 flex flex-wrap items-center gap-1.5 justify-end">
+          <div className="absolute top-3.5 right-3.5 z-10 flex items-center gap-2">
             <button
               onClick={() => setRouteEnabled((r) => !r)}
-              className={`h-8 px-2.5 rounded border text-xs font-semibold flex items-center gap-1.5 shadow-lg transition-colors ${
+              className={`h-9 px-3 rounded-lg backdrop-blur-md border text-xs font-semibold flex items-center gap-1.5 shadow-lg transition-colors ${
                 routeEnabled
-                  ? 'bg-amber-400 border-amber-300 text-[#0b0d10]'
-                  : 'bg-[#13171d]/95 border-[#2d3542] text-[#e6e2d6] hover:bg-[#1a2029]'
+                  ? 'bg-[#e5a95c] border-[#e5a95c] text-[#090b10]'
+                  : 'bg-[#10151f]/90 border-[#263144] text-[#ebe7dc] hover:bg-[#161e2d]'
               }`}
-              title="Draw the optimal shortest raid route through visible quest objectives to exfil"
+              title="Toggle optimal raid route line"
             >
               <Route className="w-3.5 h-3.5" />
-              Optimal Route
+              <span>Route</span>
             </button>
             <button
               onClick={toggleRaidPrepMode}
-              className={`h-8 px-2.5 rounded border text-xs font-semibold flex items-center gap-1.5 shadow-lg transition-colors ${
+              className={`h-9 px-3 rounded-lg backdrop-blur-md border text-xs font-semibold flex items-center gap-1.5 shadow-lg transition-colors ${
                 raidPrepOpen
-                  ? 'bg-[#d2af78] border-[#d2af78] text-[#0b0d10]'
-                  : 'bg-[#13171d]/95 border-[#2d3542] text-[#e6e2d6] hover:bg-[#1a2029]'
+                  ? 'bg-[#e5a95c] border-[#e5a95c] text-[#090b10]'
+                  : 'bg-[#10151f]/90 border-[#263144] text-[#ebe7dc] hover:bg-[#161e2d]'
               }`}
             >
               <Shield className="w-3.5 h-3.5" />
-              Raid Prep
+              <span>Raid Prep</span>
             </button>
             <button
               onClick={() => {
                 setExtractsDrawerOpen((o) => !o);
                 if (!extractsDrawerOpen) setRaidPrepOpen(false);
               }}
-              className={`h-8 px-2.5 rounded border text-xs font-semibold flex items-center gap-1.5 shadow-lg transition-colors ${
+              title="Extracts & Transits"
+              className={`h-9 w-9 rounded-lg backdrop-blur-md border flex items-center justify-center shadow-lg transition-colors ${
                 extractsDrawerOpen
-                  ? 'bg-sky-500 border-sky-400 text-[#0b0d10]'
-                  : 'bg-[#13171d]/95 border-[#2d3542] text-[#e6e2d6] hover:bg-[#1a2029]'
+                  ? 'bg-sky-500 border-sky-400 text-[#090b10]'
+                  : 'bg-[#10151f]/90 border-[#263144] text-[#ebe7dc] hover:bg-[#161e2d]'
               }`}
             >
-              <ArrowRightLeft className="w-3.5 h-3.5" />
-              Extracts & Transits
+              <ArrowRightLeft className="w-4 h-4" />
             </button>
           </div>
 

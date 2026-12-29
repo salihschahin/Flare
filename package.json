@@ -1,7 +1,7 @@
 {
-  "name": "tarkov-tactical-companion",
+  "name": "flare",
   "version": "1.0.0",
-  "description": "Windows desktop tactical companion for Escape from Tarkov: Economy, Interactive Maps & Screenshot Pin, Quest Helper, and Hideout tracking.",
+  "description": "Flare — Escape from Tarkov desktop companion for Live Raid routing, Economy, Stash Scanner, Interactive Maps, and Quest tracking.",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "fetch-maps": "node scripts/fetch-maps-config.mjs",

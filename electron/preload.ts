@@ -9,6 +9,7 @@ import type {
   PersistedAppState,
   PriceUpdatePayload,
   RawScreenshotFile,
+  TaskHistorySyncResult,
   WatcherStatus,
 } from '../src/types/tarkov';
 
@@ -59,10 +60,10 @@ const api = {
   chooseLogsFolder: (): Promise<{ status: LogWatcherStatus; changed: boolean }> =>
     ipcRenderer.invoke('game:chooseLogsFolder'),
   resetLogsFolder: (): Promise<LogWatcherStatus> => ipcRenderer.invoke('game:resetLogsFolder'),
-  syncTaskHistory: (
-    maxSessions = 30
-  ): Promise<{ events: LiveTaskLogEvent[]; sessionsScanned: number }> =>
+  syncTaskHistory: (maxSessions = 0): Promise<TaskHistorySyncResult> =>
     ipcRenderer.invoke('game:syncTaskHistory', maxSessions),
+  importTaskHistoryFromFolder: (): Promise<TaskHistorySyncResult> =>
+    ipcRenderer.invoke('game:importTaskHistoryFromFolder'),
   ocrRecognize: (
     pngDataUrl: string,
     digitsOnly = false

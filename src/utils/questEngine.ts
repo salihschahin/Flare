@@ -1,4 +1,10 @@
-import type { GameDataBundle, PlayerProfile, TarkovTask } from '../types/tarkov';
+import type {
+  GameDataBundle,
+  GameMode,
+  LiveTaskLogEvent,
+  PlayerProfile,
+  TarkovTask,
+} from '../types/tarkov';
 import { extractTaskItemRequirements } from './economyEngine';
 
 export type TaskStatus = 'completed' | 'available' | 'level_locked' | 'locked' | 'wrong_faction';
@@ -96,6 +102,216 @@ export function getUpstreamPrerequisites(
 }
 
 /**
+ * Returns only strictly required upstream prerequisite task IDs — i.e., tasks
+ * whose completion (`status: ['complete']`, NOT `'active'`) is required before
+ * `taskId` can even be accepted in-game.
+ */
+export function getStrictUpstreamPrerequisites(
+  taskId: string,
+  tasksById: Map<string, TarkovTask>
+): string[] {
+  const visited = new Set<string>();
+  const stack: string[] = [];
+
+  const enqueueStrict = (task: TarkovTask) => {
+    for (const req of task.taskRequirements) {
+      const statuses = req.status ?? [];
+      const isStrictComplete =
+        statuses.length === 0 || (statuses.includes('complete') && !statuses.includes('active'));
+      if (isStrictComplete && !visited.has(req.taskId) && req.taskId !== taskId) {
+        stack.push(req.taskId);
+      }
+    }
+  };
+
+  const root = tasksById.get(taskId);
+  if (!root) return [];
+  enqueueStrict(root);
+
+  while (stack.length > 0) {
+    const curId = stack.pop()!;
+    if (visited.has(curId) || curId === taskId) continue;
+    const cur = tasksById.get(curId);
+    if (!cur) continue;
+    visited.add(curId);
+    enqueueStrict(cur);
+  }
+
+  return Array.from(visited);
+}
+
+export interface ApplyLogTaskEventsResult {
+  nextProfile: PlayerProfile;
+  startedCount: number;
+  finishedCount: number;
+  inferredCompletedCount: number;
+  skippedOtherModeCount: number;
+}
+
+/**
+ * Applies chronological EFT notification log events to a player profile,
+ * filtering by game mode (PvP vs PvE), preserving manual completions against
+ * older `started` events, cleaning up pins on completion, and automatically
+ * inferring strictly required upstream prerequisite completions.
+ */
+export function applyLogTaskEventsToProfile(
+  profile: PlayerProfile,
+  events: LiveTaskLogEvent[],
+  tasksById: Map<string, TarkovTask>,
+  gameMode: GameMode
+): ApplyLogTaskEventsResult {
+  const active = new Set(profile.activeTaskIds);
+  const completed = new Set(profile.completedTaskIds);
+  const pinned = new Set(profile.pinnedTaskIds);
+
+  let startedCount = 0;
+  let finishedCount = 0;
+  let inferredCompletedCount = 0;
+  let skippedOtherModeCount = 0;
+
+  const inferStrictPrereqs = (taskId: string) => {
+    const prereqs = getStrictUpstreamPrerequisites(taskId, tasksById);
+    for (const pid of prereqs) {
+      if (!completed.has(pid)) {
+        completed.add(pid);
+        active.delete(pid);
+        pinned.delete(pid);
+        inferredCompletedCount += 1;
+      }
+    }
+  };
+
+  const ordered = [...events].sort((a, b) => a.detectedAt - b.detectedAt);
+
+  for (const ev of ordered) {
+    if (ev.gameMode != null && ev.gameMode !== gameMode) {
+      skippedOtherModeCount += 1;
+      continue;
+    }
+    if (tasksById.size > 0 && !tasksById.has(ev.taskId)) continue;
+
+    if (ev.status === 'started') {
+      if (!completed.has(ev.taskId)) {
+        if (!active.has(ev.taskId)) {
+          startedCount += 1;
+        }
+        active.add(ev.taskId);
+      }
+      inferStrictPrereqs(ev.taskId);
+    } else if (ev.status === 'finished') {
+      active.delete(ev.taskId);
+      pinned.delete(ev.taskId);
+      if (!completed.has(ev.taskId)) {
+        finishedCount += 1;
+      }
+      completed.add(ev.taskId);
+      inferStrictPrereqs(ev.taskId);
+    } else if (ev.status === 'failed') {
+      active.delete(ev.taskId);
+    }
+  }
+
+  return {
+    nextProfile: {
+      ...profile,
+      activeTaskIds: Array.from(active),
+      completedTaskIds: Array.from(completed),
+      pinnedTaskIds: Array.from(pinned),
+    },
+    startedCount,
+    finishedCount,
+    inferredCompletedCount,
+    skippedOtherModeCount,
+  };
+}
+
+export interface QuestBatchUpdateInput {
+  markCompletedIds?: string[];
+  markActiveIds?: string[];
+  unmarkActiveIds?: string[];
+  unmarkCompletedIds?: string[];
+  autoCompletePrereqs?: boolean;
+}
+
+export interface QuestBatchUpdateResult {
+  nextProfile: PlayerProfile;
+  addedCompletedCount: number;
+  addedActiveCount: number;
+  inferredCompletedCount: number;
+}
+
+/**
+ * Atomically applies bulk quest status updates (used by Tasks Screenshot Scanner,
+ * Quick Catch-Up checklist, and JSON progress import).
+ */
+export function applyBatchQuestUpdate(
+  profile: PlayerProfile,
+  update: QuestBatchUpdateInput,
+  tasksById: Map<string, TarkovTask>
+): QuestBatchUpdateResult {
+  const active = new Set(profile.activeTaskIds);
+  const completed = new Set(profile.completedTaskIds);
+  const pinned = new Set(profile.pinnedTaskIds);
+
+  for (const id of update.unmarkCompletedIds ?? []) {
+    completed.delete(id);
+  }
+  for (const id of update.unmarkActiveIds ?? []) {
+    active.delete(id);
+  }
+
+  let addedActiveCount = 0;
+  let addedCompletedCount = 0;
+  let inferredCompletedCount = 0;
+  const shouldInferPrereqs = update.autoCompletePrereqs !== false;
+
+  const inferPrereqsFor = (taskId: string) => {
+    if (!shouldInferPrereqs) return;
+    for (const pid of getStrictUpstreamPrerequisites(taskId, tasksById)) {
+      if (!completed.has(pid)) {
+        completed.add(pid);
+        active.delete(pid);
+        pinned.delete(pid);
+        inferredCompletedCount += 1;
+      }
+    }
+  };
+
+  for (const id of update.markActiveIds ?? []) {
+    if (tasksById.size > 0 && !tasksById.has(id)) continue;
+    completed.delete(id);
+    if (!active.has(id)) {
+      addedActiveCount += 1;
+    }
+    active.add(id);
+    inferPrereqsFor(id);
+  }
+
+  for (const id of update.markCompletedIds ?? []) {
+    if (tasksById.size > 0 && !tasksById.has(id)) continue;
+    active.delete(id);
+    pinned.delete(id);
+    if (!completed.has(id)) {
+      addedCompletedCount += 1;
+    }
+    completed.add(id);
+    inferPrereqsFor(id);
+  }
+
+  return {
+    nextProfile: {
+      ...profile,
+      activeTaskIds: Array.from(active),
+      completedTaskIds: Array.from(completed),
+      pinnedTaskIds: Array.from(pinned),
+    },
+    addedCompletedCount,
+    addedActiveCount,
+    inferredCompletedCount,
+  };
+}
+
+/**
  * Returns direct prerequisite and downstream tasks for visual tree rendering.
  */
 export function getTaskChainNeighbors(
@@ -167,7 +383,7 @@ export function aggregateQuestItemsAndKeys(
   bundle: Pick<GameDataBundle, 'tasks' | 'items'>,
   profile: PlayerProfile,
   statuses: Record<string, TaskStatus>,
-  filterMode: 'active' | 'pinned' | 'all_remaining' | 'kappa'
+  filterMode: 'active_ingame' | 'active' | 'pinned' | 'all_remaining' | 'kappa'
 ): {
   items: AggregatedQuestItem[];
   flexibleGroups: Array<{
@@ -189,10 +405,12 @@ export function aggregateQuestItemsAndKeys(
   }> = [];
   const keyMap = new Map<string, AggregatedQuestKey>();
   const pinnedSet = new Set(profile.pinnedTaskIds);
+  const activeInGameSet = new Set(profile.activeTaskIds);
 
   for (const task of bundle.tasks) {
     const status = statuses[task.id];
     if (status === 'completed' || status === 'wrong_faction') continue;
+    if (filterMode === 'active_ingame' && !activeInGameSet.has(task.id)) continue;
     if (filterMode === 'active' && status !== 'available') continue;
     if (filterMode === 'pinned' && !pinnedSet.has(task.id)) continue;
     if (filterMode === 'kappa' && !task.kappaRequired) continue;

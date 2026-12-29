@@ -103,7 +103,8 @@ export function isPositionOnActiveFloor(
   if (layers.length === 0) return true;
 
   if (activeFloor === 'BASE') {
-    const matchedOverlay = layers.some((layer) => positionMatchesLayer(pos, layer, yRange));
+    // Classify BASE by point elevation (`pos.y`) so tall ground-floor extract volumes touching an upper band stay active
+    const matchedOverlay = layers.some((layer) => positionMatchesLayer(pos, layer, undefined));
     return !matchedOverlay;
   }
 

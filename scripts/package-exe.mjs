@@ -23,7 +23,9 @@ async function main() {
     arch: 'x64',
     out: RELEASE_DIR,
     overwrite: true,
-    asar: true,
+    asar: {
+      unpack: '{**/node_modules/tesseract.js/**,**/node_modules/tesseract.js-core/**,**/node_modules/wasm-feature-detect/**,**/node_modules/bmp-js/**,**/node_modules/zlibjs/**,**/node_modules/is-url/**,**/node_modules/node-fetch/**,**/node_modules/regenerator-runtime/**,**/build/tessdata/**}',
+    },
     prune: true,
     icon: ICON_PATH,
     appVersion: '1.0.0',

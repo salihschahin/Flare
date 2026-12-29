@@ -53,11 +53,11 @@ export function LootTiersTab() {
     if (!bundle) return [];
     const set = new Set<string>();
     for (const it of Object.values(bundle.items)) {
-      if (it.types.includes('barter') || it.types.includes('keys') || it.types.includes('meds')) {
+      if (it.types.some((t) => ['barter', 'keys', 'provisions', 'meds'].includes(t))) {
         for (const cn of it.categoryNames) set.add(cn);
       }
     }
-    return Array.from(set).sort().slice(0, 25);
+    return Array.from(set).sort();
   }, [bundle]);
 
   const tiered = useMemo(() => {

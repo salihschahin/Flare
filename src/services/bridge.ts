@@ -43,6 +43,16 @@ interface TarkovBridgeContract {
   syncTaskHistory: (
     maxSessions?: number
   ) => Promise<{ events: LiveTaskLogEvent[]; sessionsScanned: number }>;
+  ocrRecognize: (
+    pngDataUrl: string,
+    digitsOnly?: boolean
+  ) => Promise<{ text: string; confidence: number }>;
+  ocrRecognizeBatch: (
+    items: Array<{ id: string; pngDataUrl: string; digitsOnly?: boolean }>
+  ) => Promise<Array<{ id: string; text: string; confidence: number }>>;
+  getBatchIconDataUrls: (
+    entries: Array<{ id: string; url: string }>
+  ) => Promise<Record<string, string>>;
   onLiveGameStateChanged: (callback: (state: LiveGameState) => void) => () => void;
   onLiveTaskEvent: (callback: (ev: LiveTaskLogEvent) => void) => () => void;
   openExternal: (url: string) => Promise<boolean>;
@@ -181,6 +191,13 @@ const browserFallback: TarkovBridgeContract = {
     activeSessionFolder: null,
   }),
   syncTaskHistory: async () => ({ events: [], sessionsScanned: 0 }),
+  ocrRecognize: async () => {
+    throw new Error('Offline OCR requires the Electron desktop app.');
+  },
+  ocrRecognizeBatch: async () => {
+    throw new Error('Offline OCR requires the Electron desktop app.');
+  },
+  getBatchIconDataUrls: async () => ({}),
   onLiveGameStateChanged: () => () => {},
   onLiveTaskEvent: () => () => {},
   openExternal: async (url) => {

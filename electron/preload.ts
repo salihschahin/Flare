@@ -63,6 +63,18 @@ const api = {
     maxSessions = 30
   ): Promise<{ events: LiveTaskLogEvent[]; sessionsScanned: number }> =>
     ipcRenderer.invoke('game:syncTaskHistory', maxSessions),
+  ocrRecognize: (
+    pngDataUrl: string,
+    digitsOnly = false
+  ): Promise<{ text: string; confidence: number }> =>
+    ipcRenderer.invoke('ocr:recognize', pngDataUrl, digitsOnly),
+  ocrRecognizeBatch: (
+    items: Array<{ id: string; pngDataUrl: string; digitsOnly?: boolean }>
+  ): Promise<Array<{ id: string; text: string; confidence: number }>> =>
+    ipcRenderer.invoke('ocr:recognizeBatch', items),
+  getBatchIconDataUrls: (
+    entries: Array<{ id: string; url: string }>
+  ): Promise<Record<string, string>> => ipcRenderer.invoke('icons:getBatchDataUrls', entries),
   onLiveGameStateChanged: (callback: (state: LiveGameState) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, state: LiveGameState) => callback(state);
     ipcRenderer.on('game:liveStateChanged', handler);

@@ -24,9 +24,10 @@ import { buildStashItemIndex } from '../../utils/stashMatcher';
 import {
   estimateDefaultStashGrid,
   generateDemoStashDataUrl,
-  loadImageFromDataUrl,
   scanStashImage,
+  type DetectedStashGrid,
   type ScannedStashEntry,
+  type StashScanMode,
   type StashScanProgress,
 } from '../../utils/stashScanner';
 
@@ -107,6 +108,10 @@ export function StashScannerView() {
   const [imageDims, setImageDims] = useState<{ w: number; h: number }>({ w: 1920, h: 1080 });
   const [imageName, setImageName] = useState<string>('');
   const [grid, setGrid] = useState<StashGridRegion | null>(persistedState.stashGridCalibration);
+  const [detectedGrids, setDetectedGrids] = useState<DetectedStashGrid[]>([]);
+  const [scanMode, setScanMode] = useState<StashScanMode>('all');
+  const [appendMode, setAppendMode] = useState<boolean>(false);
+  const [scannedPages, setScannedPages] = useState<number>(0);
   const [calibrating, setCalibrating] = useState<boolean>(false);
   const [autoScanEnabled, setAutoScanEnabled] = useState<boolean>(true);
   const [scanning, setScanning] = useState<boolean>(false);
@@ -135,15 +140,29 @@ export function StashScannerView() {
         const res = await scanStashImage({
           dataUrl,
           grid: overrideGrid !== undefined ? overrideGrid : persistedState.stashGridCalibration,
+          scanMode,
           index: itemIndex,
           onProgress: (p) => setProgress(p),
         });
-        setEntries(res.entries);
+        const pageTag = appendMode ? scannedPages + 1 : 1;
+        const taggedEntries = res.entries.map((e) => ({
+          ...e,
+          id: appendMode ? `p${pageTag}-${e.id}` : e.id,
+          sourceLabel: appendMode ? `Page ${pageTag} · ${e.sourceLabel}` : e.sourceLabel,
+        }));
+        if (appendMode) {
+          setEntries((prev) => [...prev, ...taggedEntries]);
+          setScannedPages((p) => p + 1);
+        } else {
+          setEntries(taggedEntries);
+          setScannedPages(1);
+        }
         setGrid(res.grid);
+        setDetectedGrids(res.detectedGrids);
         setImageDims({ w: res.imageWidth, h: res.imageHeight });
-        const matched = res.entries.filter((e) => e.item && e.matchConfidence >= 0.55).length;
+        const matched = res.entries.filter((e) => e.item && e.matchConfidence >= 0.48).length;
         showToast(
-          `Scanned ${res.entries.length} stash slots (${matched} matched)`,
+          `${appendMode ? `Appended page ${pageTag}: ` : 'Scanned '}${res.entries.length} slots across ${res.detectedGrids.length} grid${res.detectedGrids.length > 1 ? 's' : ''} (${matched} matched)`,
           matched > 0 ? 'success' : 'warning'
         );
       } catch (err) {
@@ -152,7 +171,7 @@ export function StashScannerView() {
         setScanning(false);
       }
     },
-    [bundle, itemIndex, persistedState.stashGridCalibration, showToast]
+    [bundle, itemIndex, persistedState.stashGridCalibration, scanMode, appendMode, scannedPages, showToast]
   );
 
   // Auto-scan newly captured non-raid EFT PrintScreen screenshots when enabled
@@ -233,7 +252,7 @@ export function StashScannerView() {
     if (!bundle) return map;
 
     for (const entry of entries) {
-      if (!entry.item || entry.matchConfidence < 0.55) {
+      if (!entry.item || entry.matchConfidence < 0.48) {
         map.set(entry.id, {
           entryIds: [entry.id],
           primaryEntry: entry,
@@ -417,8 +436,11 @@ export function StashScannerView() {
   const addManualItem = (item: TarkovItem) => {
     const newEntry: ScannedStashEntry = {
       id: `manual-${Date.now()}`,
+      sourceLabel: 'Manual Entry',
       tile: {
         id: `manual-${Date.now()}`,
+        gridId: 'manual',
+        sourceLabel: 'Manual Entry',
         col: 0,
         row: 0,
         wSlots: item.width || 1,
@@ -428,6 +450,8 @@ export function StashScannerView() {
         pw: 0,
         ph: 0,
         rarityColor: 'default',
+        hasTopRightLabel: true,
+        hasBottomRightBadge: false,
       },
       ocrText: item.shortName,
       ocrConfidence: 1,
@@ -495,7 +519,7 @@ export function StashScannerView() {
       <div className="shrink-0 px-4 py-2.5 border-b border-[#1d232c] bg-[#0f1318] flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#d2af78]">
-            100% Local Offline OCR · Quest & Hideout Cross-Referenced
+            100% Local Hybrid Visual Icon + OCR · Quest & Hideout Cross-Referenced
           </div>
           <h1 className="text-base font-bold text-[#e6e2d6] flex items-center gap-2">
             <ScanSearch className="w-4 h-4 text-[#d2af78]" /> Stash Screenshot Scanner
@@ -503,6 +527,41 @@ export function StashScannerView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Scan Target Mode (Main Stash + Open Junk Box / Cases / Backpacks) */}
+          <div className="flex items-center p-0.5 rounded bg-[#0b0d10] border border-[#2d3542]">
+            {(
+              [
+                ['all', 'All Grids'],
+                ['containers_only', 'Open Box'],
+                ['stash_only', 'Stash Only'],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                onClick={() => setScanMode(m)}
+                className={`px-2 py-1 rounded text-[10.5px] font-semibold transition-colors ${
+                  scanMode === m ? 'bg-[#252e3d] text-[#d2af78]' : 'text-[#9aa2b1] hover:text-[#e6e2d6]'
+                }`}
+                title="Scan both Main Stash and any open Scav Junk Box, Case, Backpack, Rig, or Pouch"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Replace vs Multi-Page Append */}
+          <button
+            onClick={() => setAppendMode((a) => !a)}
+            className={`h-8 px-2.5 rounded border text-[11px] font-semibold transition-colors ${
+              appendMode
+                ? 'bg-sky-500/20 border-sky-400/60 text-sky-300'
+                : 'bg-[#13171d] border-[#2d3542] text-[#9aa2b1]'
+            }`}
+            title="Keep previous items and add newly scanned stash pages or opened boxes into the same sheet"
+          >
+            {appendMode ? `+ Append (${scannedPages}p)` : 'Replace Sheet'}
+          </button>
+
           <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#13171d] border border-[#2d3542] text-[11px] text-[#cbd5e1] cursor-pointer">
             <input
               type="checkbox"
@@ -573,10 +632,24 @@ export function StashScannerView() {
       <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 overflow-hidden">
         {/* Left: Screenshot Preview + Clickable Bounding Boxes (5 cols) */}
         <div className="xl:col-span-5 border-r border-[#1d232c] bg-[#0b0d10] flex flex-col overflow-hidden">
-          <div className="shrink-0 px-3 py-2 border-b border-[#1d232c] flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-[#9aa2b1] truncate">
-              {imageName || 'Drop screenshot, press Ctrl+V, or click Demo Stash'}
-            </span>
+          <div className="shrink-0 px-3 py-2 border-b border-[#1d232c] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+              <span className="text-[#9aa2b1] truncate max-w-[200px]">
+                {imageName || 'Drop screenshot, press Ctrl+V, or click Demo Stash'}
+              </span>
+              {detectedGrids.map((g) => (
+                <span
+                  key={g.id}
+                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold border ${
+                    g.kind === 'main_stash'
+                      ? 'bg-[#d2af78]/15 border-[#d2af78]/40 text-[#d2af78]'
+                      : 'bg-sky-500/15 border-sky-400/40 text-sky-300'
+                  }`}
+                >
+                  {g.label}
+                </span>
+              ))}
+            </div>
             {imageDataUrl && (
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -711,10 +784,15 @@ export function StashScannerView() {
                   </div>
                 )}
 
-                {/* Detected Item Bounding Boxes */}
+                {/* Detected Item Bounding Boxes (only for current screenshot's page) */}
                 {!calibrating &&
                   entries
-                    .filter((e) => !e.manual && e.tile.pw > 0)
+                    .filter(
+                      (e) =>
+                        !e.manual &&
+                        e.tile.pw > 0 &&
+                        (!appendMode || e.sourceLabel.startsWith(`Page ${scannedPages} ·`))
+                    )
                     .map((entry) => {
                       const ev = evaluatedEntryMap.get(entry.id);
                       const meta = verdictMeta(ev?.verdict ?? 'review');
@@ -757,6 +835,9 @@ export function StashScannerView() {
                 <div className="text-xs font-bold text-[#e6e2d6] truncate">
                   Inspect Slot: <span className="text-[#d2af78]">{selectedEntry.item?.shortName ?? 'Unmatched'}</span>
                   <span className="ml-2 text-[10px] font-mono-num text-[#656e7d]">
+                    {typeof selectedEntry.visualConfidence === 'number' && selectedEntry.visualConfidence > 0
+                      ? `Visual ${Math.round(selectedEntry.visualConfidence * 100)}% · `
+                      : ''}
                     OCR: &quot;{selectedEntry.ocrText || '—'}&quot; ({Math.round(selectedEntry.matchConfidence * 100)}%)
                   </span>
                 </div>
@@ -867,6 +948,19 @@ export function StashScannerView() {
                   >
                     <Download className="w-3 h-3 text-emerald-400" /> CSV
                   </button>
+                  {entries.length > 0 && (
+                    <button
+                      onClick={() => {
+                        setEntries([]);
+                        setScannedPages(0);
+                        setSelectedEntryId(null);
+                      }}
+                      className="h-7 px-2 rounded bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-[10.5px] font-semibold text-rose-300"
+                      title="Clear scanned sheet"
+                    >
+                      Clear
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -994,7 +1088,12 @@ export function StashScannerView() {
                               {row.item?.shortName || row.primaryEntry.ocrText || 'Unknown'}
                             </div>
                             <div className="text-[10px] text-[#656e7d] truncate max-w-[180px]">
-                              {row.item ? `${row.item.width}x${row.item.height} · ${formatRubles(row.perSlot)}/slot` : 'Click to match'}
+                              {row.item
+                                ? `${row.item.width}x${row.item.height} · ${formatRubles(row.perSlot)}/slot`
+                                : 'Click to match'}
+                              {row.primaryEntry.sourceLabel && row.primaryEntry.sourceLabel !== 'Manual Entry'
+                                ? ` · ${row.primaryEntry.sourceLabel.split(' (')[0]}`
+                                : ''}
                             </div>
                           </div>
                         </div>

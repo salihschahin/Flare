@@ -16,7 +16,7 @@ const TABS: Array<{ id: EconomyTabId; label: string; icon: typeof Coins }> = [
 ];
 
 export function EconomyView() {
-  const { economyDeepLink, gameMode } = useApp();
+  const { economyDeepLink, clearEconomyDeepLink, gameMode } = useApp();
   const [activeTab, setActiveTab] = useState<EconomyTabId>('compare');
   const [focusItemId, setFocusItemId] = useState<string | null>(null);
 
@@ -26,7 +26,8 @@ export function EconomyView() {
     if (economyDeepLink.itemId) {
       setFocusItemId(economyDeepLink.itemId);
     }
-  }, [economyDeepLink]);
+    clearEconomyDeepLink();
+  }, [economyDeepLink?.nonce]);
 
   return (
     <div className="h-full flex flex-col overflow-hidden">

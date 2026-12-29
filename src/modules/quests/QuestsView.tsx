@@ -40,6 +40,7 @@ export function QuestsView() {
     navigateToMap,
     navigateToEconomy,
     questDeepLink,
+    clearQuestDeepLink,
   } = useApp();
 
   const [subView, setSubView] = useState<'tracker' | 'checklist'>('tracker');
@@ -73,6 +74,7 @@ export function QuestsView() {
     setSubView('tracker');
     setSelectedTaskId(questDeepLink.taskId);
     setStatusFilter('ALL');
+    clearQuestDeepLink();
   }, [questDeepLink?.nonce]);
 
   const filteredTasks = useMemo(() => {
@@ -498,8 +500,9 @@ export function QuestsView() {
                           <input
                             type="checkbox"
                             checked={done}
+                            disabled={selectedStatus === 'completed'}
                             onChange={() => toggleObjectiveComplete(obj.id)}
-                            className="mt-1 w-4 h-4 accent-[#d2af78] cursor-pointer shrink-0"
+                            className="mt-1 w-4 h-4 accent-[#d2af78] cursor-pointer shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
                           />
                           <div className="flex-1 min-w-0">
                             <div className={`text-xs leading-relaxed ${done ? 'line-through text-[#656e7d]' : 'text-[#e6e2d6]'}`}>

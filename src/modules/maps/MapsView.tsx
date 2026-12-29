@@ -107,7 +107,9 @@ async function fetchSvgText(url: string): Promise<string> {
   const cached = svgTextCache.get(url);
   if (cached) return cached;
   const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch SVG (${res.status}): ${url}`);
   const text = await res.text();
+  if (!text.includes('<svg')) throw new Error(`Invalid SVG payload: ${url}`);
   svgTextCache.set(url, text);
   return text;
 }
@@ -133,6 +135,7 @@ export function MapsView() {
     loadLatestScreenshots,
     syncTasksFromEftLogs,
     mapDeepLink,
+    clearMapDeepLink,
     showToast,
   } = useApp();
 
@@ -196,18 +199,23 @@ export function MapsView() {
     }
   }, [mapConfig?.key]);
 
+  const pendingFocusPosRef = useRef<Vec3 | null>(null);
+
   // Handle cross-module deep link navigation to map
   useEffect(() => {
     if (!mapDeepLink) return;
     const canonical = getCanonicalMapKey(mapDeepLink.mapKey);
     if (getInteractiveMapConfig(canonical)) {
-      setSelectedMapKey(canonical);
+      if (canonical !== selectedMapKey) {
+        if (mapDeepLink.position) pendingFocusPosRef.current = mapDeepLink.position;
+        setSelectedMapKey(canonical);
+      } else if (mapDeepLink.position) {
+        setTimeout(() => {
+          focusPosition(mapDeepLink.position!, mapDeepLink.objectiveId);
+        }, 120);
+      }
     }
-    if (mapDeepLink.position) {
-      setTimeout(() => {
-        focusPosition(mapDeepLink.position!, mapDeepLink.objectiveId);
-      }, 280);
-    }
+    clearMapDeepLink();
   }, [mapDeepLink?.nonce]);
 
   const activeTasksOnMap = useMemo(() => {
@@ -288,7 +296,23 @@ export function MapsView() {
     routeLayerRef.current = L.layerGroup().addTo(map);
     leafletMapRef.current = map;
 
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+    });
+    resizeObserver.observe(mapContainerRef.current);
+
+    let pendingTimer: number | null = null;
+    if (pendingFocusPosRef.current) {
+      const targetPos = pendingFocusPosRef.current;
+      pendingFocusPosRef.current = null;
+      pendingTimer = window.setTimeout(() => {
+        focusPosition(targetPos);
+      }, 180);
+    }
+
     return () => {
+      if (pendingTimer !== null) window.clearTimeout(pendingTimer);
+      resizeObserver.disconnect();
       map.off('zoomend', onZoomEnd);
       map.remove();
       leafletMapRef.current = null;
@@ -493,15 +517,23 @@ export function MapsView() {
         const lblHasHeight = lbl.top !== undefined || lbl.bottom !== undefined;
         let lblOnFloor = true;
         if (lblHasHeight) {
-          const yLow = lbl.bottom ?? -10000;
-          const yHigh = lbl.top ?? 10000;
-          const midY = (Math.max(-100, yLow) + Math.min(100, yHigh)) / 2;
-          lblOnFloor = isPositionOnActiveFloor(
-            { x: lbl.position[0], y: midY, z: lbl.position[1] },
-            activeFloor,
-            mapConfig,
-            [yLow, yHigh]
-          );
+          if (lbl.bottom !== undefined && lbl.top !== undefined) {
+            const midY = (Math.max(-100, lbl.bottom) + Math.min(100, lbl.top)) / 2;
+            lblOnFloor = isPositionOnActiveFloor(
+              { x: lbl.position[0], y: midY, z: lbl.position[1] },
+              activeFloor,
+              mapConfig,
+              [lbl.bottom, lbl.top]
+            );
+          } else {
+            // Single-bound label (e.g. Reserve landmarks with bottom=-6, top=undefined): use point elevation directly
+            const pointY = lbl.bottom ?? lbl.top ?? 0;
+            lblOnFloor = isPositionOnActiveFloor(
+              { x: lbl.position[0], y: pointY, z: lbl.position[1] },
+              activeFloor,
+              mapConfig
+            );
+          }
         } else if (activeFloor !== 'BASE') {
           lblOnFloor = false;
         }
@@ -623,7 +655,7 @@ export function MapsView() {
 
     // Quest Objectives (deduplicated across variant maps & duplicate zones, merged per task, clustered by screen distance)
     const showActive = layers.activeQuests;
-    const showAll = layers.allQuests || questFilterMode === 'all';
+    const showAll = layers.allQuests;
     const routeGroup = routeLayerRef.current;
     if (routeGroup) routeGroup.clearLayers();
 
@@ -1059,11 +1091,16 @@ export function MapsView() {
       <div className="shrink-0 px-3 py-2 border-b border-[#1d232c] bg-[#0f1318] flex items-center gap-1.5 overflow-x-auto">
         {allConfigs.map((cfg) => {
           const entity = getCanonicalMapEntity(cfg.key, bundle.maps);
+          const variantIdsForTab = getVariantMapIds(cfg.key, bundle.maps);
           const activeCount = bundle.tasks.filter(
             (t) =>
               taskStatuses[t.id] === 'available' &&
-              (t.mapId && entity && t.mapId === entity.id ||
-                t.objectives.some((o) => o.mapIds.some((id) => getVariantMapIds(cfg.key, bundle.maps).has(id))))
+              ((t.mapId && variantIdsForTab.has(t.mapId)) ||
+                t.objectives.some(
+                  (o) =>
+                    o.zones.some((z) => variantIdsForTab.has(z.mapId)) ||
+                    o.mapIds.some((id) => variantIdsForTab.has(id))
+                ))
           ).length;
           const isSelected = mapConfig.key === cfg.key;
           return (
@@ -1158,7 +1195,14 @@ export function MapsView() {
               ).map(([mode, label]) => (
                 <button
                   key={mode}
-                  onClick={() => setQuestFilterMode(mode)}
+                  onClick={() => {
+                    setQuestFilterMode(mode);
+                    setLayers((prev) => ({
+                      ...prev,
+                      allQuests: mode === 'all',
+                      activeQuests: true,
+                    }));
+                  }}
                   className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${
                     questFilterMode === mode
                       ? mode === 'active_only'
@@ -1403,7 +1447,12 @@ export function MapsView() {
                         onClick={() => {
                           pushPin(p);
                           setPasteModalOpen(false);
-                          focusPosition(p.position);
+                          if (p.suggestedMapKey && p.suggestedMapKey !== selectedMapKey && getInteractiveMapConfig(p.suggestedMapKey)) {
+                            pendingFocusPosRef.current = p.position;
+                            setSelectedMapKey(p.suggestedMapKey);
+                          } else {
+                            focusPosition(p.position);
+                          }
                         }}
                         className="w-full text-left px-2 py-1 rounded bg-[#0b0d10] hover:bg-[#1a2029] text-[10px] font-mono-num text-[#9aa2b1] truncate"
                       >

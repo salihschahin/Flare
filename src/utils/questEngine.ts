@@ -12,13 +12,12 @@ export function computeTaskStatuses(
 
   // First pass: check completion and faction
   const isReqSatisfied = (reqTaskId: string, statuses: string[]): boolean => {
-    if (statuses.includes('complete')) {
+    const reqList = statuses.length ? statuses : ['complete'];
+    return reqList.some((st) => {
+      if (st === 'complete') return completedSet.has(reqTaskId);
+      if (st === 'active') return completedSet.has(reqTaskId) || taskStatusMap[reqTaskId] === 'available';
       return completedSet.has(reqTaskId);
-    }
-    if (statuses.includes('active')) {
-      return completedSet.has(reqTaskId) || taskStatusMap[reqTaskId] === 'available';
-    }
-    return completedSet.has(reqTaskId);
+    });
   };
 
   for (const task of tasks) {
@@ -32,20 +31,26 @@ export function computeTaskStatuses(
   }
 
   // Propagate availability in a couple passes for chained `active` requirements
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
     let changed = false;
     for (const task of tasks) {
       const current = taskStatusMap[task.id];
       if (current === 'completed' || current === 'wrong_faction') continue;
 
       const prereqsMet = task.taskRequirements.every((req) =>
-        isReqSatisfied(req.taskId, req.status.length ? req.status : ['complete'])
+        isReqSatisfied(req.taskId, req.status)
       );
-      const next: TaskStatus = !prereqsMet
-        ? 'locked'
-        : profile.playerLevel >= task.minPlayerLevel
-          ? 'available'
-          : 'level_locked';
+      const traderReqsMet = (task.traderRequirements ?? []).every((req) => {
+        if (req.requirementType && req.requirementType !== 'level') return true;
+        const playerTraderLvl = profile.traderLevels[req.traderId] ?? 1;
+        return playerTraderLvl >= (req.value ?? 1);
+      });
+      const next: TaskStatus =
+        !prereqsMet || !traderReqsMet
+          ? 'locked'
+          : profile.playerLevel >= task.minPlayerLevel
+            ? 'available'
+            : 'level_locked';
 
       if (next !== current) {
         taskStatusMap[task.id] = next;

@@ -18,7 +18,9 @@ async function fetchSvgText(url: string): Promise<string> {
   const cached = svgTextCache.get(url);
   if (cached) return cached;
   const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch SVG (${res.status}): ${url}`);
   const text = await res.text();
+  if (!text.includes('<svg')) throw new Error(`Invalid SVG payload: ${url}`);
   svgTextCache.set(url, text);
   return text;
 }
@@ -123,9 +125,10 @@ export function LiveRouteMap({
     });
     resizeObserver.observe(containerRef.current);
 
-    setTimeout(() => map.invalidateSize({ animate: false }), 120);
+    const invTimer = window.setTimeout(() => map.invalidateSize({ animate: false }), 120);
 
     return () => {
+      window.clearTimeout(invTimer);
       resizeObserver.disconnect();
       map.off('click', onShiftClick);
       map.remove();
@@ -214,17 +217,22 @@ export function LiveRouteMap({
               (c) => c.nodeName === 'g' && c.id
             ) as SVGGElement[];
             for (const g of groups) {
-              if (floorObj?.svgLayer) {
-                if (g.id === floorObj.svgLayer) {
-                  g.classList.remove('hidden-layer');
-                  g.classList.add('active-floor-layer');
-                  inner.appendChild(g);
-                } else if (g.id.toLowerCase().includes('floor') || g.id.toLowerCase().includes('basement')) {
-                  g.classList.add('hidden-layer');
-                }
+              if (
+                g.id === mapConfig.svgLayer ||
+                g.dataset['keepWithGroup'] === mapConfig.svgLayer
+              ) {
+                g.classList.add('base-layer');
+                g.classList.remove('hidden-layer');
               } else {
-                const isBase = !g.id.toLowerCase().includes('underground') && !g.id.toLowerCase().includes('basement');
-                if (isBase) g.classList.remove('hidden-layer');
+                g.classList.add('hidden-layer');
+              }
+            }
+            if (floorObj?.svgLayer) {
+              const target = groups.find((g) => g.id === floorObj.svgLayer);
+              if (target) {
+                target.classList.remove('hidden-layer');
+                target.classList.add('active-floor-layer');
+                inner.appendChild(target);
               }
             }
           }
@@ -235,6 +243,23 @@ export function LiveRouteMap({
       overlay.addTo(map);
       overlay.bringToBack();
       baseLayerRef.current = overlay;
+
+      // Hybrid fallback: when a floor in Vector mode has tilePath but no svgLayer
+      if (isSubFloor && floorObj && !floorObj.svgLayer && floorObj.tilePath) {
+        const floorTileLayer = L.tileLayer(floorObj.tilePath, {
+          tileSize: mapConfig.tileSize ?? 256,
+          bounds: boundsToLatLngBounds(mapConfig.bounds),
+          minNativeZoom: mapConfig.minZoom ?? 1,
+          maxNativeZoom: mapConfig.maxZoom ?? 5,
+          minZoom: (mapConfig.minZoom ?? 1) - 1,
+          maxZoom: (mapConfig.maxZoom ?? 5) + 1.5,
+          errorTileUrl: '',
+          zIndex: 2,
+        });
+        floorTileLayer.addTo(map);
+        floorTileLayer.bringToFront();
+        floorOverlayRef.current = floorTileLayer;
+      }
     }
 
     return () => {
@@ -263,7 +288,7 @@ export function LiveRouteMap({
     // PMC Extracts (clickable to set preferred exfil!)
     for (const ex of mapEntity.extracts) {
       if (ex.faction !== 'pmc' && ex.faction !== 'shared') continue;
-      const meta = classifyExtract(ex);
+      const meta = classifyExtract(ex, mapEntity.switches);
       const isTarget =
         preferredExtractId === ex.id || (!preferredExtractId && route?.selectedExtractId === ex.id);
       const yRange: [number, number] | undefined =

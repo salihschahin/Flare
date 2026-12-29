@@ -23,6 +23,9 @@
     "src/utils/eftLogParser.ts",
     "src/utils/raidRouteSolver.ts",
     "src/utils/stashMatcher.ts",
+    "src/utils/stashScanner.ts",
+    "src/utils/visualMatcher.ts",
+    "src/services/bridge.ts",
     "src/types/tarkov.ts"
   ]
 }

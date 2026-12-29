@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { SidebarNav } from './components/SidebarNav';
@@ -12,16 +12,59 @@ import { SettingsHideoutView } from './modules/settings/SettingsHideoutView';
 import { StashScannerView } from './modules/stash/StashScannerView';
 import { getBridge } from './services/bridge';
 import { AppProvider, useApp } from './state/AppContext';
+import { buildStashItemIndex } from './utils/stashMatcher';
+import { scanStashImage, type StashScanMode } from './utils/stashScanner';
 
 function AppShell() {
   const { activeView, bundle, loadingData, dataError, refreshAllData, gameMode, toast } = useApp();
   const [winState, setWinState] = useState({ isMaximized: false, isAlwaysOnTop: false });
+  const auditStartedRef = useRef(false);
 
   useEffect(() => {
     const bridge = getBridge();
     bridge.windowGetState().then(setWinState).catch(() => {});
     return bridge.onWindowStateChanged(setWinState);
   }, []);
+
+  // Headless automated Stash Scanner audit (active ONLY when launched with --audit-stash)
+  useEffect(() => {
+    if (!window.location.search.includes('auditStash=1') || !bundle || auditStartedRef.current) return;
+    auditStartedRef.current = true;
+    (async () => {
+      try {
+        const files = ((window as unknown as { __AUDIT_STASH_FILES__?: Array<{ path: string; mode: StashScanMode; label: string }> }).__AUDIT_STASH_FILES__) ?? [];
+        const bridge = getBridge();
+        const index = buildStashItemIndex(bundle.items);
+        console.log(`[audit-stash] START files=${files.length} catalog=${index.length}`);
+        for (const f of files) {
+          const dataUrl = await bridge.readScreenshotAsDataUrl(f.path);
+          if (!dataUrl) {
+            console.log(`[audit-stash] FILE ${f.label} -> READ_FAILED (${f.path})`);
+            continue;
+          }
+          const res = await scanStashImage({ dataUrl, scanMode: f.mode, index });
+          const matched = res.entries.filter((e) => e.item && e.matchConfidence >= 0.48);
+          const reviews = res.entries.filter((e) => !e.item || e.matchConfidence < 0.48);
+          const gridDesc = res.detectedGrids.map((g) => g.label).join(' | ');
+          const matchedNames = matched.map((e) => `${e.item!.shortName}(${e.tile.wSlots}x${e.tile.hSlots}${e.qty > 1 ? ` x${e.qty}` : ''})`).join(', ');
+          const reviewDesc = reviews.map((e) => `"${e.ocrText}"(${e.tile.wSlots}x${e.tile.hSlots})`).join(', ');
+          console.log(`[audit-stash] FILE ${f.label} [${f.mode}] ${res.imageWidth}x${res.imageHeight} grids=[${gridDesc}] slots=${res.entries.length} matched=${matched.length} reviews=${reviews.length}`);
+          console.log(`[audit-stash]   MATCHED: ${matchedNames.slice(0, 1800)}`);
+          if (reviews.length > 0) {
+            console.log(`[audit-stash]   REVIEWS: ${reviewDesc.slice(0, 600)}`);
+          }
+          // Check PP ammo explicitly for ammo page
+          if (f.label.includes('Ammo')) {
+            const ppEntries = res.entries.filter((e) => e.item?.shortName === 'PP' || (e.tile.row === 0 && e.tile.col >= 5 && e.tile.col <= 7));
+            console.log(`[audit-stash]   ROW0_5_7: ${ppEntries.map((e) => `c${e.tile.col}:ocr="${e.ocrText}"->${e.item?.shortName ?? 'NONE'}(qty=${e.qty},conf=${e.matchConfidence},vis=${e.visualConfidence ?? 0})`).join(' | ')}`);
+          }
+        }
+        console.log('[audit-stash] DONE OK');
+      } catch (err) {
+        console.log(`[audit-stash] DONE ERROR ${err instanceof Error ? err.message : String(err)}`);
+      }
+    })();
+  }, [bundle]);
 
   return (
     <div

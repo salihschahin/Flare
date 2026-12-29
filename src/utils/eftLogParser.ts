@@ -271,7 +271,7 @@ export function parseNotificationsLogChunk(text: string): ParsedNotificationsRes
     const braceIdx = text.indexOf('{', searchFrom);
     if (braceIdx === -1) {
       // Wait for trailing JSON on next chunk if this looks like the very end of the file
-      if (text.length - m.index < 64) {
+      if (text.length - searchFrom < 64) {
         remainder = text.slice(m.index);
       }
       continue;

@@ -24,6 +24,7 @@ export function SettingsHideoutView() {
     updateProfile,
     setHideoutLevel,
     setTraderLevel,
+    setCustomFolders,
     resetCurrentProfile,
     replacePersistedState,
     watcherStatus,
@@ -49,6 +50,7 @@ export function SettingsHideoutView() {
     const res = await bridge.chooseScreenshotsFolder();
     setWatcherStatus(res.status);
     if (res.changed) {
+      setCustomFolders({ customScreenshotsDir: res.status.isCustom ? res.status.directory : null });
       showToast(`Watching ${res.status.directory}`, 'success');
     }
   };
@@ -56,6 +58,7 @@ export function SettingsHideoutView() {
   const handleResetFolder = async () => {
     const status = await bridge.resetScreenshotsFolder();
     setWatcherStatus(status);
+    setCustomFolders({ customScreenshotsDir: null });
     showToast('Reset to default EFT Screenshots directory', 'info');
   };
 
@@ -63,6 +66,7 @@ export function SettingsHideoutView() {
     const res = await bridge.chooseLogsFolder();
     setLogWatcherStatus(res.status);
     if (res.changed) {
+      setCustomFolders({ customLogsDir: res.status.isCustom ? res.status.directory : null });
       showToast(`Watching logs at ${res.status.directory}`, 'success');
     }
   };
@@ -70,6 +74,7 @@ export function SettingsHideoutView() {
   const handleResetLogsFolder = async () => {
     const status = await bridge.resetLogsFolder();
     setLogWatcherStatus(status);
+    setCustomFolders({ customLogsDir: null });
     showToast('Reset to auto-detected EFT Logs directory', 'info');
   };
 
@@ -82,6 +87,12 @@ export function SettingsHideoutView() {
     const res = await bridge.importBackup();
     if (res.ok && res.state) {
       replacePersistedState(res.state);
+      const [ws, lws] = await Promise.all([
+        bridge.getWatcherStatus(),
+        bridge.getLogWatcherStatus(),
+      ]);
+      setWatcherStatus(ws);
+      setLogWatcherStatus(lws);
       showToast(`Imported backup from ${res.filePath}`, 'success');
     } else if (!res.canceled && res.error) {
       showToast(`Import failed: ${res.error}`, 'error');

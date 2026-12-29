@@ -93,7 +93,7 @@ export function LiveRaidView() {
     return () => window.clearInterval(id);
   }, [liveGameState.phase, liveGameState.raidStartedAt]);
 
-  // Auto-switch map when live EFT detects loading/entering a raid
+  // Auto-switch map when live EFT detects a new map or raid ID (preserve user choices across phase transitions)
   useEffect(() => {
     if (liveGameState.mapKey && getInteractiveMapConfig(liveGameState.mapKey)) {
       setSelectedMapKey(liveGameState.mapKey);
@@ -102,7 +102,7 @@ export function LiveRaidView() {
       setManualStartPos(null);
       setManualStartLabel(null);
     }
-  }, [liveGameState.mapKey, liveGameState.phase]);
+  }, [liveGameState.mapKey, liveGameState.raidId]);
 
   const allConfigs = useMemo(() => {
     return [...getInteractiveMapConfigs()].sort((a, b) => {

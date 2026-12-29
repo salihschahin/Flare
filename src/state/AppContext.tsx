@@ -68,6 +68,7 @@ interface AppContextValue {
   setHideoutLevel: (stationId: string, level: number) => void;
   setTraderLevel: (traderId: string, level: number) => void;
   setStashGridCalibration: (grid: StashGridRegion | null) => void;
+  setCustomFolders: (patch: { customScreenshotsDir?: string | null; customLogsDir?: string | null }) => void;
   resetCurrentProfile: () => void;
   replacePersistedState: (state: PersistedAppState) => void;
   taskStatuses: Record<string, TaskStatus>;
@@ -91,10 +92,13 @@ interface AppContextValue {
   loadLatestScreenshots: () => Promise<ParsedScreenshotPin[]>;
   mapDeepLink: MapDeepLinkTarget | null;
   navigateToMap: (target: Omit<MapDeepLinkTarget, 'nonce'>) => void;
+  clearMapDeepLink: () => void;
   economyDeepLink: EconomyDeepLinkTarget | null;
   navigateToEconomy: (target: Omit<EconomyDeepLinkTarget, 'nonce'>) => void;
+  clearEconomyDeepLink: () => void;
   questDeepLink: QuestDeepLinkTarget | null;
   navigateToQuest: (taskId: string) => void;
+  clearQuestDeepLink: () => void;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
   toast: ToastMessage | null;
@@ -124,6 +128,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [recentPins, setRecentPins] = useState<ParsedScreenshotPin[]>([]);
   const [activePin, setActivePin] = useState<ParsedScreenshotPin | null>(null);
   const bundleRef = useRef<GameDataBundle | null>(null);
+  const persistedStateRef = useRef<PersistedAppState>(persistedState);
+  const realLiveGameStateRef = useRef<LiveGameState>(realLiveGameState);
 
   const [mapDeepLink, setMapDeepLink] = useState<MapDeepLinkTarget | null>(null);
   const [economyDeepLink, setEconomyDeepLink] = useState<EconomyDeepLinkTarget | null>(null);
@@ -137,6 +143,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const profile = persistedState.profiles[gameMode];
   const bundle = bundlesByMode[gameMode] ?? null;
   bundleRef.current = bundle;
+  persistedStateRef.current = persistedState;
+  realLiveGameStateRef.current = realLiveGameState;
 
   const liveGameState = useMemo<LiveGameState>(() => {
     if (simulatedMapKey) {
@@ -329,10 +337,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const unsubTask = bridge.onLiveTaskEvent((ev) => {
       setRecentLogTaskEvents((prev) => [ev, ...prev].slice(0, 40));
       const matchedTask = bundleRef.current?.tasks.find((t) => t.id === ev.taskId);
-      if (!matchedTask) return;
 
       setPersistedState((prev) => {
-        const mode = prev.activeGameMode;
+        const mode = realLiveGameStateRef.current.sessionMode ?? prev.activeGameMode;
         const prof = prev.profiles[mode];
         if (ev.status === 'started') {
           return {
@@ -373,12 +380,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       });
 
+      const taskLabel = matchedTask?.name ?? ev.taskId;
       if (ev.status === 'started') {
-        showToast(`Quest Accepted: ${matchedTask.name}`, 'info');
+        showToast(`Quest Accepted: ${taskLabel}`, 'info');
       } else if (ev.status === 'finished') {
-        showToast(`Quest Completed: ${matchedTask.name}`, 'success');
+        showToast(`Quest Completed: ${taskLabel}`, 'success');
       } else {
-        showToast(`Quest Failed: ${matchedTask.name}`, 'warning');
+        showToast(`Quest Failed: ${taskLabel}`, 'warning');
       }
     });
     return () => {
@@ -478,6 +486,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const syncTasksFromEftLogs = useCallback(async () => {
     const res = await bridge.syncTaskHistory(30);
     const knownIds = new Set((bundleRef.current?.tasks ?? []).map((t) => t.id));
+    const currentState = persistedStateRef.current;
+    const mode = currentState.activeGameMode;
+    const baseProfile = currentState.profiles[mode];
+    const active = new Set(baseProfile.activeTaskIds);
+    const completed = new Set(baseProfile.completedTaskIds);
     let started = 0;
     let finished = 0;
 
@@ -489,30 +502,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
     }
 
-    updateProfile((prev) => {
-      const active = new Set(prev.activeTaskIds);
-      const completed = new Set(prev.completedTaskIds);
-      for (const ev of res.events) {
-        if (knownIds.size > 0 && !knownIds.has(ev.taskId)) continue;
-        if (ev.status === 'started') {
-          if (!completed.has(ev.taskId)) {
-            active.add(ev.taskId);
-            started += 1;
-          }
-        } else if (ev.status === 'finished') {
-          active.delete(ev.taskId);
-          completed.add(ev.taskId);
-          finished += 1;
-        } else if (ev.status === 'failed') {
-          active.delete(ev.taskId);
+    for (const ev of res.events) {
+      if (knownIds.size > 0 && !knownIds.has(ev.taskId)) continue;
+      if (ev.status === 'started') {
+        if (!completed.has(ev.taskId)) {
+          active.add(ev.taskId);
+          started += 1;
         }
+      } else if (ev.status === 'finished') {
+        active.delete(ev.taskId);
+        completed.add(ev.taskId);
+        finished += 1;
+      } else if (ev.status === 'failed') {
+        active.delete(ev.taskId);
       }
-      return {
-        ...prev,
-        activeTaskIds: Array.from(active),
-        completedTaskIds: Array.from(completed),
-      };
-    });
+    }
+
+    const nextActive = Array.from(active);
+    const nextCompleted = Array.from(completed);
+    setPersistedState((prev) => ({
+      ...prev,
+      profiles: {
+        ...prev.profiles,
+        [mode]: {
+          ...prev.profiles[mode],
+          activeTaskIds: nextActive,
+          completedTaskIds: nextCompleted,
+        },
+      },
+    }));
 
     if (res.sessionsScanned === 0) {
       showToast('No EFT session logs found. Check Logs folder in Config.', 'warning');
@@ -523,7 +541,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       );
     }
     return { started, finished, sessionsScanned: res.sessionsScanned };
-  }, [bridge, updateProfile, showToast]);
+  }, [bridge, showToast]);
 
   const simulateLiveRaid = useCallback((mapKey: string | null) => {
     setSimulatedMapKey(mapKey);
@@ -541,6 +559,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       stashGridCalibration: grid,
     }));
   }, []);
+
+  const setCustomFolders = useCallback(
+    (patch: { customScreenshotsDir?: string | null; customLogsDir?: string | null }) => {
+      setPersistedState((prev) => ({
+        ...prev,
+        ...(patch.customScreenshotsDir !== undefined
+          ? { customScreenshotsDir: patch.customScreenshotsDir }
+          : {}),
+        ...(patch.customLogsDir !== undefined ? { customLogsDir: patch.customLogsDir } : {}),
+      }));
+    },
+    []
+  );
 
   const toggleObjectiveComplete = useCallback(
     (objectiveId: string) => {
@@ -688,16 +719,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setMapDeepLink({ ...target, nonce: Date.now() });
     setActiveView('maps');
   }, []);
+  const clearMapDeepLink = useCallback(() => setMapDeepLink(null), []);
 
   const navigateToEconomy = useCallback((target: Omit<EconomyDeepLinkTarget, 'nonce'>) => {
     setEconomyDeepLink({ ...target, nonce: Date.now() });
     setActiveView('economy');
   }, []);
+  const clearEconomyDeepLink = useCallback(() => setEconomyDeepLink(null), []);
 
   const navigateToQuest = useCallback((taskId: string) => {
     setQuestDeepLink({ taskId, nonce: Date.now() });
     setActiveView('quests');
   }, []);
+  const clearQuestDeepLink = useCallback(() => setQuestDeepLink(null), []);
 
   const clearActivePin = useCallback(() => setActivePin(null), []);
 
@@ -725,6 +759,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setHideoutLevel,
     setTraderLevel,
     setStashGridCalibration,
+    setCustomFolders,
     resetCurrentProfile,
     replacePersistedState,
     taskStatuses,
@@ -748,10 +783,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     loadLatestScreenshots,
     mapDeepLink,
     navigateToMap,
+    clearMapDeepLink,
     economyDeepLink,
     navigateToEconomy,
+    clearEconomyDeepLink,
     questDeepLink,
     navigateToQuest,
+    clearQuestDeepLink,
     searchOpen,
     setSearchOpen,
     toast,

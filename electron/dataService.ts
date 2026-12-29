@@ -28,7 +28,7 @@ interface JsonEnvelope<T = any> {
 }
 
 function getCacheFilePath(gameMode: GameMode): string {
-  return path.join(app.getPath('userData'), 'cache', `${gameMode}-bundle-v${SCHEMA_VERSION}.json`);
+  return path.join(app.getPath('userData'), 'data-cache', `${gameMode}-bundle-v${SCHEMA_VERSION}.json`);
 }
 
 async function fetchJson<T = any>(endpointPath: string): Promise<JsonEnvelope<T>> {
@@ -121,7 +121,7 @@ async function readDiskCache(gameMode: GameMode): Promise<GameDataBundle | null>
 async function writeDiskCache(bundle: GameDataBundle): Promise<void> {
   const file = getCacheFilePath(bundle.gameMode);
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmpFile = `${file}.tmp`;
+  const tmpFile = `${file}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
   await fs.writeFile(tmpFile, JSON.stringify(bundle), 'utf8');
   await fs.rename(tmpFile, file);
 }

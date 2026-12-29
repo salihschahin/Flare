@@ -9,6 +9,8 @@ import {
 } from '../src/utils/screenshotParser';
 import {
   buildKeepOrSellIndex,
+  evaluateBarters,
+  evaluateCrafts,
   extractTaskItemRequirements,
 } from '../src/utils/economyEngine';
 import {
@@ -33,13 +35,25 @@ import { computeOptimalRaidRoute } from '../src/utils/raidRouteSolver';
 import {
   buildStashItemIndex,
   classifyTileRgbToRarity,
+  detectContainerCategoryFromTitle,
+  getFallbackVisualCandidates,
+  isItemEligibleForContainer,
   matchOcrLabelToItem,
+  normalizeOcrText,
+  parseStackCountText,
 } from '../src/utils/stashMatcher';
+import {
+  computeVisualSimilarity,
+  extractVisualFingerprintFromGrid,
+  fuseOcrAndVisualScore,
+  rotateRgba90CW,
+} from '../src/utils/visualMatcher';
 import {
   detectFloorForPosition,
   isPositionOnActiveFloor,
 } from '../src/utils/floorMatcher';
 import type { GameDataBundle, TarkovTask } from '../src/types/tarkov';
+import { selectBestInkBand } from '../src/utils/stashScanner';
 
 test('live json.tarkov.dev translation preserves objective.id while translating names and descriptions', async () => {
   const [tradersRes, tradersEnRes, tasksRes, tasksEnRes] = await Promise.all([
@@ -749,4 +763,634 @@ test('stashMatcher matches noisy Bender OCR labels with dimension and color weig
 
   assert.equal(classifyTileRgbToRarity(58, 34, 82), 'violet');
   assert.equal(classifyTileRgbToRarity(80, 66, 27), 'yellow');
+});
+
+test('stashMatcher parses ammo stack counts vs mag/med ratios and handles short/noisy EFT labels', () => {
+  assert.deepEqual(parseStackCountText('60'), { qty: 60, isRatio: false });
+  assert.deepEqual(parseStackCountText('44'), { qty: 44, isRatio: false });
+  assert.deepEqual(parseStackCountText('20/20'), { qty: 1, isRatio: true });
+  assert.deepEqual(parseStackCountText('1550/1800'), { qty: 1, isRatio: true });
+  assert.deepEqual(parseStackCountText('3/3'), { qty: 1, isRatio: true });
+
+  const mkItem = (id: string, shortName: string, name: string, types: string[], w = 1, h = 1) => ({
+    id,
+    name,
+    shortName,
+    normalizedName: id,
+    description: '',
+    width: w,
+    height: h,
+    weight: 0.1,
+    basePrice: 1000,
+    types,
+    categories: [],
+    categoryNames: types.includes('ammo') ? ['Ammo'] : ['Other'],
+    backgroundColor: 'default',
+    lastLowPrice: 500,
+    avg24hPrice: 500,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 10,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const index = buildStashItemIndex({
+    sost: mkItem('sost', 'SOST', '5.56x45mm SOST', ['ammo']),
+    fmj43: mkItem('fmj43', 'FMJ43', '9x18mm PM FMJ43', ['ammo']),
+    t_ammo: mkItem('t_ammo', 'T', '5.45x39mm T gs', ['ammo']),
+    genm3: mkItem('genm3', 'GEN M3', '5.56x45 Magpul PMAG 30 GEN M3', ['mods'], 1, 2),
+    pst_ammo: mkItem('pst_ammo', 'Pst', '9x19mm Pst gzh', ['ammo']),
+    pst_other: mkItem('pst_other', 'Pst', 'Mock Non-Ammo Pst', ['barter']),
+  });
+
+  assert.equal(matchOcrLabelToItem({ ocrText: 'SasT', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'sost');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'FMJa3', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'fmj43');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'T', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 't_ammo');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'GEN M3', slotWidth: 1, slotHeight: 2, index }).bestMatch?.id, 'genm3');
+  assert.equal(
+    matchOcrLabelToItem({
+      ocrText: 'Pst',
+      slotWidth: 1,
+      slotHeight: 1,
+      stackHint: { qty: 50, isRatio: false },
+      index,
+    }).bestMatch?.id,
+    'pst_ammo'
+  );
+});
+
+test('stashMatcher transliterates Cyrillic lookalikes, blocks 1-char C-1 hallucinations, and disambiguates ammoBox/gun', () => {
+  assert.equal(normalizeOcrText('\u0421-1'), 'C-1');
+
+  const mkItem = (id: string, shortName: string, name: string, types: string[], w = 1, h = 1) => ({
+    id,
+    name,
+    shortName,
+    normalizedName: id,
+    description: '',
+    width: w,
+    height: h,
+    weight: 0.1,
+    basePrice: 1000,
+    types,
+    categories: [],
+    categoryNames: types.includes('ammo')
+      ? ['Ammo']
+      : types.includes('ammoBox')
+        ? ['Ammo container']
+        : types.includes('mods')
+          ? ['Magazine']
+          : ['Other'],
+    backgroundColor: 'default',
+    lastLowPrice: 500,
+    avg24hPrice: 500,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 10,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const index = buildStashItemIndex({
+    c1_key: mkItem('c1_key', '\u0421-1', 'Compartment C-1 keycard', ['keys'], 1, 1),
+    m855_ammo: mkItem('m855_ammo', 'M855', '5.56x45mm M855', ['ammo', 'noFlea'], 1, 1),
+    m855_box: mkItem('m855_box', 'M855', '5.56x45mm M855 ammo pack (50 pcs)', ['ammoBox'], 1, 1),
+    mk16_mag: mkItem('mk16_mag', 'Mk16', 'FN SCAR-L 5.56x45 30-round magazine', ['mods'], 1, 2),
+    mk16_gun: mkItem('mk16_gun', 'Mk 16', 'FN SCAR-L 5.56x45 assault rifle', ['gun'], 1, 1),
+  });
+
+  // Noise "1" and "I" must NEVER match Compartment C-1 keycard
+  assert.equal(matchOcrLabelToItem({ ocrText: '1', slotWidth: 1, slotHeight: 1, index }).bestMatch, null);
+  assert.equal(matchOcrLabelToItem({ ocrText: 'I', slotWidth: 1, slotHeight: 1, index }).bestMatch, null);
+  // Real "C-1" DOES match Compartment C-1 keycard after Cyrillic transliteration
+  assert.equal(matchOcrLabelToItem({ ocrText: 'C-1', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'c1_key');
+
+  // Loose stack integer (60) must pick loose ammo, NOT ammoBox
+  assert.equal(
+    matchOcrLabelToItem({
+      ocrText: 'M855',
+      slotWidth: 1,
+      slotHeight: 1,
+      stackHint: { qty: 60, isRatio: false },
+      index,
+    }).bestMatch?.id,
+    'm855_ammo'
+  );
+
+  // Ratio badge (0/30) on 1x2 slot must pick Mk16 magazine, NOT Mk 16 rifle
+  assert.equal(
+    matchOcrLabelToItem({
+      ocrText: 'Mk16',
+      slotWidth: 1,
+      slotHeight: 2,
+      stackHint: { qty: 1, isRatio: true },
+      index,
+    }).bestMatch?.id,
+    'mk16_mag'
+  );
+});
+
+test('stashMatcher matches truncated and slightly noisy 1x1 Junk Box labels', () => {
+  const mkItem = (id: string, shortName: string, name: string, w = 1, h = 1) => ({
+    id,
+    name,
+    shortName,
+    normalizedName: id,
+    description: '',
+    width: w,
+    height: h,
+    weight: 0.2,
+    basePrice: 10000,
+    types: ['barter'],
+    categories: [],
+    categoryNames: ['Barter'],
+    backgroundColor: 'default',
+    lastLowPrice: 20000,
+    avg24hPrice: 20000,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 10,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const index = buildStashItemIndex({
+    pbank: mkItem('pbank', 'Powerbank', 'Powerbank'),
+    tooth: mkItem('tooth', 'Ortodontox', 'Ortodontox toothpaste'),
+    lcd: mkItem('lcd', 'Broken LCD', 'Broken LCD'),
+    flash: mkItem('flash', 'Flash drive', 'Secure Flash drive', 1, 1),
+  });
+
+  assert.equal(matchOcrLabelToItem({ ocrText: 'Powerban', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'pbank');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'Pawerban', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'pbank');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'Ortodont', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'tooth');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'BrokenLC', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'lcd');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'Flash driv', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'flash');
+});
+
+test('visualMatcher accurately scores icons, supports 90deg rotation, and vetoes wrong OCR guesses', () => {
+  const S = 20;
+  const makePattern = (variant: 'ssd' | 'sicc') => {
+    const buf = new Uint8ClampedArray(S * S * 4);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const i = (y * S + x) * 4;
+        if (variant === 'ssd') {
+          // Silver-blue diagonal drive body
+          const onBar = x >= 4 && x <= 14 && y >= 6 && y <= 14;
+          buf[i] = onBar ? 180 : 18;
+          buf[i + 1] = onBar ? 205 : 22;
+          buf[i + 2] = onBar ? 235 : 28;
+          buf[i + 3] = 255;
+        } else {
+          // Warm dark-olive circular pouch shape
+          const dist = Math.hypot(x - 10, y - 10);
+          const inCircle = dist <= 5.5;
+          buf[i] = inCircle ? 115 : 14;
+          buf[i + 1] = inCircle ? 88 : 14;
+          buf[i + 2] = inCircle ? 42 : 12;
+          buf[i + 3] = 255;
+        }
+      }
+    }
+    return buf;
+  };
+
+  const ssdA = makePattern('ssd');
+  const ssdB = makePattern('ssd');
+  const sicc = makePattern('sicc');
+
+  const fpSsdA = extractVisualFingerprintFromGrid(ssdA, S, true, 1);
+  const fpSsdB = extractVisualFingerprintFromGrid(ssdB, S, true, 1);
+  const fpSicc = extractVisualFingerprintFromGrid(sicc, S, true, 1);
+
+  assert.ok(computeVisualSimilarity(fpSsdA, fpSsdB) > 0.95);
+  assert.ok(computeVisualSimilarity(fpSsdA, fpSicc) < 0.35);
+
+  // Verify 90-degree rotation matches rotated pattern
+  const rot90 = rotateRgba90CW(ssdA, S, S);
+  const fpRot = extractVisualFingerprintFromGrid(rot90, S, false, 1);
+  const rotBack = rotateRgba90CW(rotateRgba90CW(rotateRgba90CW(rot90, S, S), S, S), S, S);
+  const fpRotBack = extractVisualFingerprintFromGrid(rotBack, S, true, 1);
+  assert.ok(computeVisualSimilarity(fpSsdA, fpRotBack) > 0.99);
+  assert.ok(fpRot.rgbVec.length === S * S * 3);
+
+  // Tier 1: exact OCR match must stay HIGH confidence even when icon render differs (moderate visualScore 0.25)
+  const exactOcr = fuseOcrAndVisualScore({ ocrScore: 0.98, visualScore: 0.25, hasOcrText: true, dimExact: true });
+  assert.ok(exactOcr > 0.78);
+
+  // Tier 2: ambiguous OCR ("SSC") with strong visual SSD beats visually-wrong SICC
+  const ssdFused = fuseOcrAndVisualScore({ ocrScore: 0.65, visualScore: 0.85, hasOcrText: true, dimExact: true });
+  const siccFused = fuseOcrAndVisualScore({ ocrScore: 0.7, visualScore: 0.14, hasOcrText: true, dimExact: true });
+  assert.ok(ssdFused > 0.76);
+  assert.ok(siccFused < 0.5);
+  assert.ok(ssdFused > siccFused + 0.3);
+
+  // Tier 3: pure visual recovery when OCR failed completely
+  const pureVisual = fuseOcrAndVisualScore({ ocrScore: 0, visualScore: 0.78, hasOcrText: false, dimExact: true });
+  assert.ok(pureVisual > 0.8);
+});
+
+test('container category filter strips leading dashes and blocks SICC/Knife/mods from Junk Box', () => {
+  assert.equal(normalizeOcrText('- Fuel'), 'FUEL');
+  assert.equal(normalizeOcrText('- Junk'), 'JUNK');
+  assert.equal(detectContainerCategoryFromTitle('- Junk', 14, 14), 'junk');
+  assert.equal(detectContainerCategoryFromTitle('Ammo', 7, 7), 'ammo');
+  assert.equal(detectContainerCategoryFromTitle('Medcase', 7, 7), 'meds');
+  assert.equal(detectContainerCategoryFromTitle('', 14, 14), 'junk');
+
+  const mkItem = (id: string, shortName: string, name: string, types: string[], cats: string[], w = 1, h = 1) => ({
+    id,
+    name,
+    shortName,
+    normalizedName: id,
+    description: '',
+    width: w,
+    height: h,
+    weight: 0.2,
+    basePrice: 10000,
+    types,
+    categories: [],
+    categoryNames: cats,
+    backgroundColor: 'default',
+    lastLowPrice: 20000,
+    avg24hPrice: 20000,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 10,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const hdd = mkItem('hdd', 'HDD', 'Damaged hard drive', ['barter'], ['Electronics', 'Barter item'], 2, 1);
+  const dvd = mkItem('dvd', 'DVD', 'DVD drive', ['barter'], ['Electronics', 'Barter item'], 2, 1);
+  const ssd = mkItem('ssd', 'SSD', 'SSD drive', ['barter'], ['Info', 'Barter item'], 1, 1);
+  const sicc = mkItem('sicc', 'SICC', 'SICC organizational pouch', ['container'], ['Common container'], 2, 1);
+  const knife = mkItem('knife', 'Knife', 'ER BAYONET', ['wearable'], ['Knife'], 2, 1);
+  const ax15 = mkItem('ax15', 'AX-15', 'AX-15 upper', ['mods'], ['Receiver'], 2, 1);
+  const lvoac = mkItem('lvoac', 'LVOA-C', 'LVOA-C handguard', ['mods'], ['Handguard'], 3, 1);
+
+  assert.equal(isItemEligibleForContainer(hdd, 'junk'), true);
+  assert.equal(isItemEligibleForContainer(dvd, 'junk'), true);
+  assert.equal(isItemEligibleForContainer(ssd, 'junk'), true);
+  assert.equal(isItemEligibleForContainer(sicc, 'junk'), false);
+  assert.equal(isItemEligibleForContainer(knife, 'junk'), false);
+  assert.equal(isItemEligibleForContainer(ax15, 'junk'), false);
+  assert.equal(isItemEligibleForContainer(lvoac, 'junk'), false);
+
+  const index = buildStashItemIndex({ hdd, dvd, ssd, sicc, knife, ax15, lvoac });
+  assert.equal(
+    matchOcrLabelToItem({
+      ocrText: 'SICC',
+      slotWidth: 2,
+      slotHeight: 1,
+      containerCategory: 'junk',
+      index,
+    }).bestMatch,
+    null
+  );
+  assert.equal(
+    matchOcrLabelToItem({
+      ocrText: 'Knife',
+      slotWidth: 2,
+      slotHeight: 1,
+      containerCategory: 'junk',
+      index,
+    }).bestMatch,
+    null
+  );
+});
+
+test('stashMatcher rescues leading OCR noise and clipped left prefixes via rightmost token', () => {
+  const mkItem = (id: string, shortName: string, name: string, types: string[], cats: string[], w = 1, h = 1) => ({
+    id,
+    name,
+    shortName,
+    normalizedName: id,
+    description: '',
+    width: w,
+    height: h,
+    weight: 1.0,
+    basePrice: 10000,
+    types,
+    categories: [],
+    categoryNames: cats,
+    backgroundColor: 'default',
+    lastLowPrice: 50000,
+    avg24hPrice: 50000,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 10,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const index = buildStashItemIndex({
+    fuel: mkItem('fuel', 'Fuel', 'Expeditionary fuel tank', ['barter'], ['Fuel'], 2, 2),
+    dvl: mkItem('dvl', 'DVL-10 Saboteur', 'Lobaev Arms DVL-10 7.62x51 bolt-action sniper rifle', ['gun'], ['Sniper rifle'], 5, 2),
+    decoy: mkItem('decoy', 'A', 'Mock A item', ['barter'], ['Barter'], 1, 1),
+  });
+
+  const mFuel = matchOcrLabelToItem({
+    ocrText: 'pu Fue',
+    slotWidth: 2,
+    slotHeight: 2,
+    containerCategory: 'junk',
+    index,
+  });
+  assert.equal(mFuel.bestMatch?.id, 'fuel');
+  assert.ok(mFuel.confidence >= 0.8);
+
+  const mDvl = matchOcrLabelToItem({
+    ocrText: 'A Saboteur',
+    slotWidth: 5,
+    slotHeight: 2,
+    index,
+  });
+  assert.equal(mDvl.bestMatch?.id, 'dvl');
+  assert.ok(mDvl.confidence >= 0.8);
+});
+
+test('stashMatcher favors assembled guns over 1x1 mods and restricts stack fallbacks to ammo/currency', () => {
+  const mkItem = (id: string, shortName: string, name: string, types: string[], cats: string[], w = 1, h = 1) => ({
+    id,
+    name,
+    shortName,
+    normalizedName: id,
+    description: '',
+    width: w,
+    height: h,
+    weight: 0.5,
+    basePrice: 10000,
+    types,
+    categories: [],
+    categoryNames: cats,
+    backgroundColor: 'default',
+    lastLowPrice: 50000,
+    avg24hPrice: 50000,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 10,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const index = buildStashItemIndex({
+    mcx_gun: mkItem('mcx_gun', 'MCX', 'SIG MCX .300 Blackout assault rifle', ['gun'], ['Assault rifle'], 1, 1),
+    mcx_grip: mkItem('mcx_grip', 'MCX', 'MCX pistol grip', ['mods', 'pistolGrip'], ['Pistol grip'], 1, 1),
+    mp5_gun: mkItem('mp5_gun', 'MP5', 'HK MP5 9x19 submachine gun', ['gun'], ['SMG'], 1, 1),
+    gp5_mask: mkItem('gp5_mask', 'GP-5', 'GP-5 gas mask', ['wearable'], ['Face cover'], 2, 2),
+    dorm_314: mkItem('dorm_314', 'Dorm 314', 'Dorm room 314 marked key', ['keys'], ['Mechanical key'], 1, 1),
+    pp_ammo: mkItem('pp_ammo', 'PP', '5.45x39mm PP gs', ['ammo'], ['Ammo'], 1, 1),
+    rub: mkItem('rub', 'RUB', 'Roubles', ['barter'], ['Money'], 1, 1),
+  });
+
+  assert.equal(matchOcrLabelToItem({ ocrText: 'MCX', slotWidth: 5, slotHeight: 1, index }).bestMatch?.id, 'mcx_gun');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'MP5', slotWidth: 2, slotHeight: 2, index }).bestMatch?.id, 'mp5_gun');
+
+  const stackFallbacks = getFallbackVisualCandidates({
+    slotWidth: 1,
+    slotHeight: 1,
+    rarityColor: 'default',
+    stackHint: { qty: 6, isRatio: false },
+    ocrText: '',
+    isContainer: false,
+    index,
+  });
+  assert.ok(stackFallbacks.length > 0);
+  assert.ok(stackFallbacks.every((it) => it.types.includes('ammo') || it.categoryNames.some((c) => /money|currency/i.test(c))));
+  assert.equal(stackFallbacks.some((it) => it.id === 'dorm_314'), false);
+});
+
+test('computeTaskStatuses treats ["active","complete"] as OR and enforces traderRequirements', () => {
+  const mkTask = (
+    id: string,
+    prereqs: Array<{ taskId: string; status: string[] }>,
+    traderReqs: Array<{ traderId: string; requirementType: string; value: number }> = []
+  ): TarkovTask => ({
+    id,
+    name: id,
+    normalizedName: id,
+    traderId: 'prapor',
+    mapId: null,
+    minPlayerLevel: 1,
+    experience: 0,
+    factionName: 'Any',
+    kappaRequired: false,
+    lightkeeperRequired: false,
+    restartable: false,
+    taskRequirements: prereqs,
+    traderRequirements: traderReqs,
+    objectives: [],
+    neededKeys: [],
+    finishRewards: { traderStanding: [], items: [], offerUnlock: [], craftUnlock: [], traderUnlock: [] },
+  });
+
+  const tasks = [
+    mkTask('base', []),
+    mkTask('or_unlocked', [{ taskId: 'base', status: ['active', 'complete'] }]),
+    mkTask('ll2_locked', [], [{ traderId: 'prapor', requirementType: 'level', value: 2 }]),
+  ];
+  const statuses = computeTaskStatuses(tasks, {
+    completedTaskIds: [],
+    playerLevel: 15,
+    faction: 'USEC',
+    traderLevels: { prapor: 1 },
+  });
+
+  assert.equal(statuses.base, 'available');
+  assert.equal(statuses.or_unlocked, 'available');
+  assert.equal(statuses.ll2_locked, 'locked');
+
+  const statusesLl2 = computeTaskStatuses(tasks, {
+    completedTaskIds: [],
+    playerLevel: 15,
+    faction: 'USEC',
+    traderLevels: { prapor: 2 },
+  });
+  assert.equal(statusesLl2.ll2_locked, 'available');
+});
+
+test('parseNotificationsLogChunk buffers split notification headers longer than 64 chars', () => {
+  const splitHeader =
+    '2026-12-28 22:51:04.123 +03:00|1.4.0.0.49581|Info|push-notifications|Got notification | ChatMessageReceived\n';
+  assert.ok(splitHeader.length > 90);
+  const res1 = parseNotificationsLogChunk(splitHeader);
+  assert.equal(res1.taskEvents.length, 0);
+  assert.ok(res1.remainder.includes('ChatMessageReceived'));
+
+  const chunk2 = '{"eventId":"e9","message":{"_id":"m9","type":12,"templateId":"5ac345dc86f774288030817f successMessageText"}}';
+  const res2 = parseNotificationsLogChunk(res1.remainder + chunk2);
+  assert.equal(res2.taskEvents.length, 1);
+  assert.equal(res2.taskEvents[0].taskId, '5ac345dc86f774288030817f');
+  assert.equal(res2.taskEvents[0].status, 'finished');
+});
+
+test('floorMatcher keeps ground-floor extracts active on BASE even when vertical volume touches another band', () => {
+  const mockMap = {
+    heightRange: [0, 3] as [number, number],
+    layers: [
+      {
+        name: '2nd Floor',
+        extents: [{ height: [3.2, 8] as [number, number] }],
+      },
+    ],
+  };
+  // Ground extract whose center pos.y is 1.5 but trigger box extends up to 4.0
+  assert.equal(isPositionOnActiveFloor({ x: 10, y: 1.5, z: 10 }, 'BASE', mockMap, [0, 4.0]), true);
+  // True 2nd floor point stays off BASE
+  assert.equal(isPositionOnActiveFloor({ x: 10, y: 4.5, z: 10 }, 'BASE', mockMap, [3.5, 6.0]), false);
+});
+
+test('evaluateCrafts and evaluateBarters use optimalFleaPrice when optimalFleaNet beats raw fleaNet', () => {
+  const mkItem = (id: string, name: string, basePrice: number, lastLowPrice: number) => ({
+    id,
+    name,
+    shortName: name,
+    normalizedName: id,
+    description: '',
+    width: 1,
+    height: 1,
+    weight: 0.2,
+    basePrice,
+    types: [],
+    categories: [],
+    categoryNames: ['Barter'],
+    lastLowPrice,
+    avg24hPrice: lastLowPrice,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 5,
+    lastScan: null,
+    sellToTrader: [{ traderId: 'mechanic', price: 1000, priceRUB: 1000, currency: 'RUB' }],
+    buyFromTrader: [{ traderId: 'mechanic', price: 5000, priceRUB: 5000, currency: 'RUB', minTraderLevel: 1, taskUnlock: null, buyLimit: null }],
+  });
+
+  // High markup item: base=5000, listed=1,000,000 -> raw fleaNet is terrible/negative compared to optimal
+  const outItem = mkItem('out', 'Markup Item', 5000, 1000000);
+  const inItem = mkItem('in', 'Cheap Input', 5000, 5000);
+  const bundle = {
+    items: { out: outItem, in: inItem },
+    traders: { mechanic: { id: 'mechanic', name: 'Mechanic', normalizedName: 'mechanic', description: '', currency: 'RUB', levels: [] } },
+    hideoutStations: [{ id: 'wb', name: 'Workbench', normalizedName: 'workbench', areaType: 10, levels: [] }],
+    crafts: [{
+      id: 'c1', stationId: 'wb', level: 1, duration: 3600,
+      requiredItems: [{ itemId: 'in', count: 1 }],
+      productItem: { itemId: 'out', count: 1 },
+    }],
+    barters: [{
+      id: 'b1', traderId: 'mechanic', minTraderLevel: 1,
+      requiredItems: [{ itemId: 'in', count: 1 }],
+      offeredItem: { itemId: 'out', count: 1 },
+    }],
+    fleaMarket: { enabled: true, minLevel: 15, sellOfferFeeRate: 0.05, sellRequirementFeeRate: 0.05 },
+  } as unknown as GameDataBundle;
+
+  const profile = {
+    playerLevel: 20, faction: 'USEC' as const, traderLevels: { mechanic: 1 },
+    completedTaskIds: [], completedObjectiveIds: [], activeTaskIds: [], pinnedTaskIds: [],
+    collectedItems: {}, ownedKeyIds: [], hideoutLevels: { wb: 1 }, hideoutManagementLevel: 0,
+  };
+  const feeOpts = { Ti: 0.05, Tr: 0.05, intelligenceCenterLevel: 0, hideoutManagementLevel: 0 };
+
+  const crafts = evaluateCrafts(bundle, profile, feeOpts);
+  const barters = evaluateBarters(bundle, profile, feeOpts);
+  assert.equal(crafts.length, 1);
+  assert.equal(barters.length, 1);
+  assert.ok(crafts[0].outputSellValue > 10000, `Expected positive optimal output sell value, got ${crafts[0].outputSellValue}`);
+  assert.ok(barters[0].outputSellValue > 10000, `Expected positive optimal output sell value, got ${barters[0].outputSellValue}`);
+});
+
+test('stashMatcher exact-over-canonical tie-breaker, rotated gun suffix rescue, and noisy badge protection', () => {
+  const mkItem = (id: string, shortName: string, name: string, types: string[], cats: string[], w = 1, h = 1) => ({
+    id,
+    name,
+    shortName,
+    normalizedName: id,
+    description: '',
+    width: w,
+    height: h,
+    weight: 0.2,
+    basePrice: 5000,
+    types,
+    categories: [],
+    categoryNames: cats,
+    backgroundColor: 'default',
+    lastLowPrice: 10000,
+    avg24hPrice: 10000,
+    low24hPrice: null,
+    high24hPrice: null,
+    changeLast48h: null,
+    changeLast48hPercent: null,
+    lastOfferCount: 10,
+    lastScan: null,
+    sellToTrader: [],
+    buyFromTrader: [],
+  });
+
+  const index = buildStashItemIndex({
+    m18: mkItem('m18', 'M18', 'M18 smoke grenade (Green)', ['grenade'], ['Grenade'], 1, 1),
+    m1b: mkItem('m1b', 'M1-B', 'AK UltiMAK M1-B handguard', ['mods'], ['Handguard'], 1, 1),
+    rsa: mkItem('rsa', 'RSA-5.5', 'AK JMac Customs RSA-5.5 stock adapter', ['mods'], ['Stock'], 1, 1),
+    rsass: mkItem('rsass', 'RSASS', 'Remington R11 RSASS', ['gun'], ['Marksman rifle'], 1, 1),
+    sa58_hol: mkItem('sa58_hol', 'SA58 Holland', 'DS Arms SA58 Holland', ['gun'], ['Assault rifle'], 1, 1),
+    ho1: mkItem('ho1', 'HO 1', 'Mock HO 1 item', ['barter'], ['Barter'], 1, 1),
+    esmarch: mkItem('esmarch', 'Esmarch', 'Esmarch tourniquet', ['meds'], ['Meds'], 1, 1),
+    lasermatch: mkItem('lasermatch', 'Lasermatch', '9x19mm Lasermatch', ['ammo'], ['Ammo'], 1, 1),
+    val_mod4: mkItem('val_mod4', 'AS VAL MOD.4', 'AS VAL MOD.4 9x39 assault rifle', ['gun'], ['Assault rifle'], 2, 1),
+    val_mod: mkItem('val_mod', 'VAL', 'VAL suppressor', ['mods'], ['Suppressor'], 2, 1),
+  });
+
+  assert.equal(matchOcrLabelToItem({ ocrText: 'M18', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'm18');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'RSA-5.5', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'rsa');
+  assert.equal(matchOcrLabelToItem({ ocrText: 'SA58 Hol', slotWidth: 1, slotHeight: 1, index }).bestMatch?.id, 'sa58_hol');
+  assert.equal(
+    matchOcrLabelToItem({
+      ocrText: 'Esmarch',
+      slotWidth: 1,
+      slotHeight: 1,
+      stackHint: { qty: 9, isRatio: false },
+      index,
+    }).bestMatch?.id,
+    'esmarch'
+  );
+  assert.equal(matchOcrLabelToItem({ ocrText: 'VAL MOD A', slotWidth: 1, slotHeight: 3, index }).bestMatch?.id, 'val_mod4');
+
+  assert.deepEqual(parseStackCountText('6'), { qty: 6, isRatio: false });
+  assert.deepEqual(parseStackCountText('60'), { qty: 60, isRatio: false });
+  assert.deepEqual(parseStackCountText('5O'), { qty: 50, isRatio: false });
+  assert.deepEqual(parseStackCountText('20/20'), { qty: 1, isRatio: true });
+});
+
+test('selectBestInkBand skips 1-2px top stash border slivers and trims disconnected bullet glints', () => {
+  // Exact 1440p row 0 Bandage rowInk profile from 2026-12-29[00-16] (1).png
+  const bandageRowInk = [80, 0, 0, 7, 9, 6, 41, 45, 24, 35, 33, 25, 27, 44, 31, 7, 6, 0, 0, 0, 0, 0, 0, 0];
+  assert.deepEqual(selectBestInkBand(bandageRowInk, bandageRowInk.length), { y0: 3, y1: 16 });
+
+  // PP ammo with disconnected bottom diagonal bullet glint
+  const ppRowInk = [0, 0, 0, 12, 18, 16, 14, 12, 0, 0, 4, 5, 3, 0];
+  assert.deepEqual(selectBestInkBand(ppRowInk, ppRowInk.length), { y0: 3, y1: 7 });
+
+  assert.equal(selectBestInkBand([0, 0, 0, 0, 0, 0], 6), null);
 });

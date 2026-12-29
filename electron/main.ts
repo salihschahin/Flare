@@ -1,7 +1,14 @@
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { getGameBundle, refreshPricesOnly } from './dataService';
+import { getBatchIconDataUrls, type IconCacheRequest } from './iconCacheService';
 import { LogWatcherService } from './logWatcher';
+import {
+  recognizeBatch,
+  recognizePngDataUrl,
+  shutdownOcrWorker,
+  type OcrBatchRequest,
+} from './ocrService';
 import { ScreenshotWatcherService } from './screenshotWatcher';
 import {
   exportProfileBackup,
@@ -12,6 +19,8 @@ import {
 import type { GameMode, PersistedAppState } from '../src/types/tarkov';
 
 const isSmokeTest = process.argv.includes('--smoke-test');
+const isOcrSmokeTest = process.argv.includes('--ocr-smoke-test');
+const isAuditStash = process.argv.includes('--audit-stash');
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL) || !app.isPackaged;
 
 let mainWindow: BrowserWindow | null = null;
@@ -47,14 +56,14 @@ function createMainWindow(): BrowserWindow {
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl && isDev) {
-    win.loadURL(devUrl);
+    win.loadURL(isAuditStash ? `${devUrl}?auditStash=1` : devUrl);
   } else {
     const rendererPath = path.join(__dirname, '..', '..', 'dist', 'index.html');
-    win.loadFile(rendererPath);
+    win.loadFile(rendererPath, isAuditStash ? { query: { auditStash: '1' } } : undefined);
   }
 
   win.once('ready-to-show', () => {
-    if (!isSmokeTest) {
+    if (!isSmokeTest && !isAuditStash) {
       win.show();
     }
   });
@@ -89,6 +98,33 @@ function createMainWindow(): BrowserWindow {
       clearTimeout(timeout);
       console.error(`[smoke-test] Renderer failed to load: ${code} ${desc}`);
       app.exit(1);
+    });
+  }
+
+  if (isAuditStash) {
+    const auditTimeout = setTimeout(async () => {
+      console.error('[audit-stash] Timed out after 240s');
+      await shutdownOcrWorker().catch(() => {});
+      app.exit(1);
+    }, 240000);
+
+    win.webContents.on('console-message', async (_e, _level, message) => {
+      if (typeof message !== 'string') return;
+      if (message.startsWith('[audit-stash]')) {
+        console.log(message);
+        if (message.startsWith('[audit-stash] DONE')) {
+          clearTimeout(auditTimeout);
+          await shutdownOcrWorker().catch(() => {});
+          app.exit(message.includes('ERROR') ? 1 : 0);
+        }
+      }
+    });
+
+    win.webContents.once('did-finish-load', () => {
+      const filesJson = process.env.AUDIT_STASH_FILES ?? '[]';
+      win.webContents
+        .executeJavaScript(`window.__AUDIT_STASH_FILES__ = ${filesJson};`)
+        .catch(() => {});
     });
   }
 
@@ -201,6 +237,18 @@ function registerIpcHandlers(): void {
     };
   });
 
+  ipcMain.handle('ocr:recognize', async (_event, pngDataUrl: string, digitsOnly = false) => {
+    return recognizePngDataUrl(pngDataUrl, Boolean(digitsOnly));
+  });
+
+  ipcMain.handle('ocr:recognizeBatch', async (_event, items: OcrBatchRequest[]) => {
+    return recognizeBatch(items);
+  });
+
+  ipcMain.handle('icons:getBatchDataUrls', async (_event, entries: IconCacheRequest[]) => {
+    return getBatchIconDataUrls(entries);
+  });
+
   ipcMain.handle('shell:openExternal', async (_event, url: string) => {
     if (typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'))) {
       await shell.openExternal(url);
@@ -246,6 +294,23 @@ function registerIpcHandlers(): void {
 }
 
 app.whenReady().then(async () => {
+  if (isOcrSmokeTest) {
+    try {
+      // Minimal valid 1x1 white PNG
+      const tinyPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const res = await recognizePngDataUrl(tinyPng);
+      console.log(`[ocr-smoke-test] OK (text="${res.text}", conf=${res.confidence.toFixed(2)})`);
+      await shutdownOcrWorker();
+      app.exit(0);
+    } catch (err) {
+      console.error('[ocr-smoke-test] FAILED:', err);
+      await shutdownOcrWorker();
+      app.exit(1);
+    }
+    return;
+  }
+
   const initialState = await loadPersistedState();
   screenshotWatcher = new ScreenshotWatcherService(
     (pin) => {
@@ -288,6 +353,7 @@ app.whenReady().then(async () => {
 app.on('before-quit', () => {
   screenshotWatcher?.stop();
   logWatcher?.stop();
+  shutdownOcrWorker().catch(() => {});
 });
 
 app.on('window-all-closed', () => {

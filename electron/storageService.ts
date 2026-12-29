@@ -100,13 +100,19 @@ export async function loadPersistedState(): Promise<PersistedAppState> {
   }
 }
 
+let saveQueue: Promise<void> = Promise.resolve();
+
 export async function savePersistedState(state: PersistedAppState): Promise<void> {
   const filePath = getProfileFilePath();
-  await fsp.mkdir(path.dirname(filePath), { recursive: true });
   const normalized = normalizeState(state);
-  const tmpPath = `${filePath}.tmp`;
-  await fsp.writeFile(tmpPath, JSON.stringify(normalized, null, 2), 'utf8');
-  await fsp.rename(tmpPath, filePath);
+  const run = async () => {
+    await fsp.mkdir(path.dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+    await fsp.writeFile(tmpPath, JSON.stringify(normalized, null, 2), 'utf8');
+    await fsp.rename(tmpPath, filePath);
+  };
+  saveQueue = saveQueue.then(run, run);
+  return saveQueue;
 }
 
 export async function exportProfileBackup(

@@ -157,7 +157,7 @@ export function KeepOrSellTab({ focusItemId }: { focusItemId: string | null }) {
 
               {/* Quest & Hideout Breakdown */}
               <div className="space-y-1 text-[11px]">
-                {strictTasks.slice(0, 4).map((src, i) => (
+                {strictTasks.map((src, i) => (
                   <button
                     key={`${src.taskId}-${i}`}
                     onClick={() => navigateToQuest(src.taskId)}
@@ -172,7 +172,7 @@ export function KeepOrSellTab({ focusItemId }: { focusItemId: string | null }) {
                     </span>
                   </button>
                 ))}
-                {entry.hideoutSources.slice(0, 4).map((hs, i) => (
+                {entry.hideoutSources.map((hs, i) => (
                   <div
                     key={`${hs.stationId}-${hs.level}-${i}`}
                     className="flex items-center justify-between px-2 py-1 rounded bg-[#0b0d10]/50 text-[#9aa2b1]"
@@ -185,11 +185,14 @@ export function KeepOrSellTab({ focusItemId }: { focusItemId: string | null }) {
                     </span>
                   </div>
                 ))}
-                {flexTasks.length > 0 && (
-                  <div className="px-2 py-1 rounded bg-violet-500/10 text-[10px] text-violet-300">
-                    Accepted as 1 of {flexTasks[0].optionCount} options for {flexTasks[0].taskName} (×{flexTasks[0].count})
+                {flexTasks.map((ft, i) => (
+                  <div
+                    key={`${ft.taskId}-flex-${i}`}
+                    className="px-2 py-1 rounded bg-violet-500/10 text-[10px] text-violet-300"
+                  >
+                    Accepted as 1 of {ft.optionCount} options for {ft.taskName} (×{ft.count})
                   </div>
-                )}
+                ))}
               </div>
             </div>
           );

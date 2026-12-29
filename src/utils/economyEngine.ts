@@ -435,13 +435,15 @@ export function evaluateCrafts(
 
     const evalOut = evaluateItemEconomy(productItem, bundle.fleaMarket, feeOptions);
     const count = Math.max(1, craft.productItem.count);
+    const effectiveFleaPrice =
+      evalOut.optimalFleaNet > evalOut.fleaNet ? evalOut.optimalFleaPrice : evalOut.fleaPrice;
     const outputFee =
       evalOut.recommendedAction === 'FLEA'
-        ? calculateFleaFee(productItem.basePrice, evalOut.fleaPrice, { ...feeOptions, count })
+        ? calculateFleaFee(productItem.basePrice, effectiveFleaPrice, { ...feeOptions, count })
         : 0;
     const outputSellValue =
       evalOut.recommendedAction === 'FLEA'
-        ? evalOut.fleaPrice * count - outputFee
+        ? effectiveFleaPrice * count - outputFee
         : evalOut.bestTraderPriceRUB * count;
     const outputSellSource =
       evalOut.recommendedAction === 'FLEA'
@@ -510,13 +512,15 @@ export function evaluateBarters(
 
     const evalOut = evaluateItemEconomy(offeredItem, bundle.fleaMarket, feeOptions);
     const count = Math.max(1, barter.offeredItem.count);
+    const effectiveFleaPrice =
+      evalOut.optimalFleaNet > evalOut.fleaNet ? evalOut.optimalFleaPrice : evalOut.fleaPrice;
     const outputFee =
       evalOut.recommendedAction === 'FLEA'
-        ? calculateFleaFee(offeredItem.basePrice, evalOut.fleaPrice, { ...feeOptions, count })
+        ? calculateFleaFee(offeredItem.basePrice, effectiveFleaPrice, { ...feeOptions, count })
         : 0;
     const outputSellValue =
       evalOut.recommendedAction === 'FLEA'
-        ? evalOut.fleaPrice * count - outputFee
+        ? effectiveFleaPrice * count - outputFee
         : evalOut.bestTraderPriceRUB * count;
     const outputSellSource =
       evalOut.recommendedAction === 'FLEA'

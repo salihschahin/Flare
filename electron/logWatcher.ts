@@ -118,9 +118,12 @@ export class LogWatcherService {
   private processTimer: NodeJS.Timeout | null = null;
 
   private fileOffsets = new Map<string, number>();
+  private appLineRemainder = '';
   private notifRemainder = '';
   private seenTaskEventIds = new Set<string>();
   private outputTail = '';
+  private isPolling = false;
+  private pollQueued = false;
 
   private onStateChanged: (state: LiveGameState) => void;
   private onTaskEvent: (event: LiveTaskLogEvent) => void;
@@ -190,6 +193,8 @@ export class LogWatcherService {
       return this.getStatus();
     }
 
+    await this.attachLatestSession(true);
+
     try {
       this.dirWatcher = fs.watch(this.activeDir, { persistent: false }, () => {
         this.pollLatestSession().catch(() => {});
@@ -204,8 +209,6 @@ export class LogWatcherService {
       this.watching = false;
       this.lastError = err instanceof Error ? err.message : String(err);
     }
-
-    await this.attachLatestSession(true);
 
     this.pollTimer = setInterval(() => {
       this.pollLatestSession().catch(() => {});
@@ -273,6 +276,7 @@ export class LogWatcherService {
 
     this.activeSessionFolder = latest.fullPath;
     this.fileOffsets.clear();
+    this.appLineRemainder = '';
     this.notifRemainder = '';
     this.outputTail = '';
 
@@ -283,7 +287,10 @@ export class LogWatcherService {
       if (!lower.endsWith('.log')) continue;
       const fullPath = path.join(latest.fullPath, f);
 
-      if (this.state.gameRunning && lower.includes('application')) {
+      if (!initial) {
+        // Newly created session dir after EFT launched: read from byte 0 so Session mode & early events aren't missed
+        this.fileOffsets.set(fullPath, 0);
+      } else if (this.state.gameRunning && lower.includes('application')) {
         // Reconstruct live session state from current application log
         const res = await readNewBytes(fullPath, 0);
         this.fileOffsets.set(fullPath, res.nextOffset);
@@ -300,6 +307,22 @@ export class LogWatcherService {
   }
 
   private async pollLatestSession(): Promise<void> {
+    if (this.isPolling) {
+      this.pollQueued = true;
+      return;
+    }
+    this.isPolling = true;
+    try {
+      do {
+        this.pollQueued = false;
+        await this.pollLatestSessionInner();
+      } while (this.pollQueued);
+    } finally {
+      this.isPolling = false;
+    }
+  }
+
+  private async pollLatestSessionInner(): Promise<void> {
     if (!this.activeDir || !fs.existsSync(this.activeDir)) return;
 
     const sessions = await this.findSessionFolders(1);
@@ -324,7 +347,18 @@ export class LogWatcherService {
         this.fileOffsets.set(fullPath, nextOffset);
         if (!text) continue;
 
-        const events = parseApplicationLogChunk(text);
+        const combinedApp = this.appLineRemainder + text;
+        const lastNl = combinedApp.lastIndexOf('\n');
+        let completeText = '';
+        if (lastNl === -1) {
+          this.appLineRemainder = combinedApp;
+        } else {
+          completeText = combinedApp.slice(0, lastNl + 1);
+          this.appLineRemainder = combinedApp.slice(lastNl + 1);
+        }
+        if (!completeText) continue;
+
+        const events = parseApplicationLogChunk(completeText);
         for (const ev of events) {
           this.state = reduceLiveGameState(this.state, ev);
           stateChanged = true;
@@ -361,12 +395,14 @@ export class LogWatcherService {
 
         const combined = this.outputTail + text;
         if (parseOutputLogChunk(combined)) {
+          this.outputTail = '';
           if (this.state.phase === 'in_raid' || this.state.phase === 'starting') {
             this.state = reduceLiveGameState(this.state, { kind: 'raid_stopping', timeMs: Date.now() });
             stateChanged = true;
           }
+        } else {
+          this.outputTail = combined.slice(-31);
         }
-        this.outputTail = combined.slice(-64);
       }
     }
 

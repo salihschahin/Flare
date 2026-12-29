@@ -5,11 +5,12 @@
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "fetch-maps": "node scripts/fetch-maps-config.mjs",
+    "fetch-tessdata": "node scripts/fetch-tessdata.mjs",
     "generate-icon": "node scripts/generate-icon.mjs",
     "build:electron": "tsc -p tsconfig.electron.json",
     "build:renderer": "vite build",
     "build": "npm run build:electron && npm run build:renderer",
-    "build:exe": "npm run generate-icon && npm run build && node scripts/package-exe.mjs",
+    "build:exe": "npm run fetch-tessdata && npm run generate-icon && npm run build && node scripts/package-exe.mjs",
     "dev:vite": "vite --host 127.0.0.1 --port 5173",
     "dev:electron": "wait-on tcp:127.0.0.1:5173 && electron .",
     "dev": "npm run build:electron && concurrently -k \"npm run dev:vite\" \"npm run dev:electron\"",

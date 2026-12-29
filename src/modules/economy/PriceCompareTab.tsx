@@ -11,7 +11,7 @@ import {
 import { calculateFleaFee, findOptimalFleaPrice } from '../../utils/fleaFee';
 
 export function PriceCompareTab({ focusItemId }: { focusItemId: string | null }) {
-  const { bundle, feeOptions, keepOrSellIndex, adjustCollectedItem, icLevel } = useApp();
+  const { bundle, gameMode, feeOptions, keepOrSellIndex, adjustCollectedItem, icLevel } = useApp();
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState<'value' | 'perSlot' | 'advantage' | 'change'>('value');
@@ -76,10 +76,16 @@ export function PriceCompareTab({ focusItemId }: { focusItemId: string | null })
 
   useEffect(() => {
     if (selectedEval) {
-      setCustomPrice(String(selectedEval.fleaPrice || selectedEval.bestTraderPriceRUB || selectedEval.item.basePrice));
+      setCustomPrice(
+        String(
+          selectedEval.canSellOnFlea
+            ? selectedEval.fleaPrice || selectedEval.bestTraderPriceRUB || selectedEval.item.basePrice
+            : 0
+        )
+      );
       setQuantity(1);
     }
-  }, [selectedEval?.item.id]);
+  }, [selectedEval?.item.id, selectedEval?.fleaPrice, selectedEval?.canSellOnFlea, gameMode]);
 
   if (!bundle) return null;
 
@@ -183,7 +189,11 @@ export function PriceCompareTab({ focusItemId }: { focusItemId: string | null })
                       </div>
                     </td>
                     <td className="py-2 px-2 text-right font-mono-num text-xs text-[#e6e2d6]">
-                      {ev.canSellOnFlea ? formatRubles(ev.fleaNet) : <span className="text-[#656e7d]">No Flea</span>}
+                      {ev.canSellOnFlea ? (
+                        formatRubles(Math.max(ev.fleaNet, ev.optimalFleaNet))
+                      ) : (
+                        <span className="text-[#656e7d]">No Flea</span>
+                      )}
                     </td>
                     <td className="py-2 px-2 text-right font-mono-num text-xs text-[#9aa2b1]">
                       {formatRubles(ev.bestTraderPriceRUB)}
@@ -317,11 +327,27 @@ export function PriceCompareTab({ focusItemId }: { focusItemId: string | null })
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#d2af78]">
                   Flea Market Fee Calculator
                 </h3>
-                <span className="text-[10px] text-[#656e7d]">
-                  {icLevel >= 3 ? `IC3 active (-30% fee)` : `Standard fee (Ti ${((feeOptions.Ti ?? 0.05) * 100).toFixed(0)}%)`}
-                </span>
+                {selectedEval.canSellOnFlea ? (
+                  <span className="text-[10px] text-[#656e7d]">
+                    {icLevel >= 3 ? `IC3 active (-30% fee)` : `Standard fee (Ti ${((feeOptions.Ti ?? 0.05) * 100).toFixed(0)}%)`}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-[10px] font-bold text-rose-300">
+                    Flea Banned
+                  </span>
+                )}
               </div>
 
+              {!selectedEval.canSellOnFlea ? (
+                <div className="rounded bg-[#0b0d10] border border-[#1d232c] p-3 text-xs text-[#9aa2b1]">
+                  This item cannot be listed on the Flea Market. Best trader payout:{' '}
+                  <span className="font-mono-num font-bold text-[#e6e2d6]">
+                    {formatRubles(selectedEval.bestTraderPriceRUB)}
+                  </span>{' '}
+                  ({bundle.traders[selectedEval.bestTraderId ?? '']?.name ?? 'Trader'}).
+                </div>
+              ) : (
+              <>
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="col-span-2">
                   <label className="block text-[10px] uppercase tracking-wider text-[#656e7d] mb-1">
@@ -404,6 +430,8 @@ export function PriceCompareTab({ focusItemId }: { focusItemId: string | null })
                   </span>
                 </div>
               </div>
+              </>
+              )}
             </div>
 
             {/* All Trader Sell Offers */}

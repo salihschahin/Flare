@@ -26,10 +26,14 @@ import {
   type PlayerProfile,
   type QuestDeepLinkTarget,
   type RawScreenshotFile,
+  type ScreenshotCleanupConfig,
+  type ScreenshotCleanupResult,
+  type ScreenshotFolderStats,
   type StashGridRegion,
   type StoryChapterProgress,
   type WatcherStatus,
 } from '../types/tarkov';
+import { formatBytes } from '../utils/screenshotCleanup';
 import { createInitialLiveGameState } from '../utils/eftLogParser';
 import {
   buildKeepOrSellIndex,
@@ -86,6 +90,10 @@ interface AppContextValue {
   setTraderLevel: (traderId: string, level: number) => void;
   setStashGridCalibration: (grid: StashGridRegion | null) => void;
   setCustomFolders: (patch: { customScreenshotsDir?: string | null; customLogsDir?: string | null }) => void;
+  updateScreenshotCleanupConfig: (patch: Partial<ScreenshotCleanupConfig>) => void;
+  screenshotCleanupStats: ScreenshotFolderStats | null;
+  refreshScreenshotCleanupStats: () => Promise<void>;
+  runScreenshotCleanupNow: () => Promise<ScreenshotCleanupResult>;
   resetCurrentProfile: () => void;
   replacePersistedState: (state: PersistedAppState) => void;
   taskStatuses: Record<string, TaskStatus>;
@@ -165,6 +173,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [dataError, setDataError] = useState<string | null>(null);
 
   const [watcherStatus, setWatcherStatus] = useState<WatcherStatus | null>(null);
+  const [screenshotCleanupStats, setScreenshotCleanupStats] = useState<ScreenshotFolderStats | null>(null);
   const [logWatcherStatus, setLogWatcherStatus] = useState<LogWatcherStatus | null>(null);
   const [realLiveGameState, setRealLiveGameState] = useState<LiveGameState>(createInitialLiveGameState);
   const [simulatedMapKey, setSimulatedMapKey] = useState<string | null>(null);
@@ -359,7 +368,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  // Subscribe to live EFT screenshots (both coordinate pins and raw files for Stash Scanner)
+  const refreshScreenshotCleanupStats = useCallback(async () => {
+    try {
+      const stats = await bridge.getScreenshotCleanupStats();
+      setScreenshotCleanupStats(stats);
+    } catch {
+      // ignore
+    }
+  }, [bridge]);
+
+  // Subscribe to live EFT screenshots (both coordinate pins, raw files, and auto-cleanup events)
   useEffect(() => {
     const unsubPin = bridge.onScreenshotDetected((pin) => {
       pushPin(pin, false);
@@ -370,12 +388,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     const unsubRaw = bridge.onRawScreenshotDetected((file) => {
       setLatestRawScreenshot(file);
+      refreshScreenshotCleanupStats();
+    });
+    const unsubCleanup = bridge.onScreenshotCleanupCompleted((res) => {
+      refreshScreenshotCleanupStats();
+      if (res.deletedCount > 0) {
+        showToast(
+          `Auto-cleaned ${res.deletedCount} EFT screenshot${res.deletedCount === 1 ? '' : 's'} (${formatBytes(res.freedBytes)} freed)`,
+          'info'
+        );
+      }
     });
     return () => {
       unsubPin();
       unsubRaw();
+      unsubCleanup();
     };
-  }, [bridge, pushPin, showToast]);
+  }, [bridge, pushPin, showToast, refreshScreenshotCleanupStats]);
+
+  useEffect(() => {
+    if (!stateLoaded) return;
+    const timer = window.setTimeout(() => {
+      refreshScreenshotCleanupStats();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [stateLoaded, watcherStatus?.directory, persistedState.screenshotCleanup, refreshScreenshotCleanupStats]);
 
   // Subscribe to live EFT game state & quest notifications
   useEffect(() => {
@@ -958,6 +995,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setPersistedState(state);
   }, []);
 
+  const updateScreenshotCleanupConfig = useCallback((patch: Partial<ScreenshotCleanupConfig>) => {
+    setPersistedState((prev) => ({
+      ...prev,
+      screenshotCleanup: {
+        ...prev.screenshotCleanup,
+        ...patch,
+      },
+    }));
+  }, []);
+
+  const runScreenshotCleanupNow = useCallback(async () => {
+    const res = await bridge.runScreenshotCleanupNow();
+    await refreshScreenshotCleanupStats();
+    const action = persistedStateRef.current.screenshotCleanup.action;
+    if (res.deletedCount > 0) {
+      const verb = action === 'delete' ? 'Deleted' : 'Moved to Recycle Bin:';
+      showToast(
+        `${verb} ${res.deletedCount} EFT screenshot${res.deletedCount === 1 ? '' : 's'} (${formatBytes(res.freedBytes)} freed)`,
+        'success'
+      );
+    } else if (res.errors.length > 0) {
+      showToast(`Cleanup error: ${res.errors[0]}`, 'error');
+    } else {
+      showToast('No eligible EFT screenshots to clean right now', 'info');
+    }
+    return res;
+  }, [bridge, refreshScreenshotCleanupStats, showToast]);
+
   const taskStatuses = useMemo(() => {
     if (!bundle) return {};
     return computeTaskStatuses(bundle.tasks, profile);
@@ -1048,6 +1113,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTraderLevel,
     setStashGridCalibration,
     setCustomFolders,
+    updateScreenshotCleanupConfig,
+    screenshotCleanupStats,
+    refreshScreenshotCleanupStats,
+    runScreenshotCleanupNow,
     resetCurrentProfile,
     replacePersistedState,
     taskStatuses,

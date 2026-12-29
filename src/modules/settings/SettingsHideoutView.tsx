@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Camera,
   Download,
@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { getBridge } from '../../services/bridge';
 import { useApp } from '../../state/AppContext';
+import type { ScreenshotCleanupAction, ScreenshotCleanupScope } from '../../types/tarkov';
+import { formatBytes } from '../../utils/screenshotCleanup';
 
 export function SettingsHideoutView() {
   const {
@@ -24,6 +26,10 @@ export function SettingsHideoutView() {
     setHideoutLevel,
     setTraderLevel,
     setCustomFolders,
+    updateScreenshotCleanupConfig,
+    screenshotCleanupStats,
+    refreshScreenshotCleanupStats,
+    runScreenshotCleanupNow,
     resetCurrentProfile,
     replacePersistedState,
     watcherStatus,
@@ -35,8 +41,15 @@ export function SettingsHideoutView() {
   } = useApp();
   const [confirmReset, setConfirmReset] = useState(false);
   const [syncingLogs, setSyncingLogs] = useState(false);
+  const [cleaningScreenshots, setCleaningScreenshots] = useState(false);
+
+  useEffect(() => {
+    refreshScreenshotCleanupStats();
+  }, [refreshScreenshotCleanupStats]);
 
   if (!bundle) return null;
+
+  const cleanupCfg = persistedState.screenshotCleanup;
 
   const bridge = getBridge();
   const coreTraders = Object.values(bundle.traders).filter((t) =>
@@ -260,6 +273,136 @@ export function SettingsHideoutView() {
                     <RotateCcw className="w-3 h-3" /> Default
                   </button>
                 )}
+              </div>
+            </div>
+
+            {/* Interval Screenshot Dumping / Auto-Cleanup */}
+            <div className="pt-3.5 border-t border-[#1e2636] space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-[#f2ede0]">Auto Screenshot Cleanup</span>
+                  {screenshotCleanupStats && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#0b0e15] border border-[#1e2636] text-[10.5px] font-mono-num text-[#98a2b3]">
+                      {screenshotCleanupStats.fileCount} EFT files · {formatBytes(screenshotCleanupStats.totalBytes)}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateScreenshotCleanupConfig({ enabled: !cleanupCfg.enabled })}
+                  className={`h-7 px-3 rounded-lg border text-[11px] font-semibold transition-colors ${
+                    cleanupCfg.enabled
+                      ? 'bg-emerald-500/18 border-emerald-500/45 text-emerald-300'
+                      : 'bg-[#0b0e15] border-[#263144] text-[#8e98aa] hover:text-[#ebe7dc]'
+                  }`}
+                >
+                  {cleanupCfg.enabled ? 'Enabled' : 'Off'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label className="space-y-1">
+                  <span className="block text-[10.5px] text-[#8e98aa]">Dump Interval / Max Age</span>
+                  <select
+                    value={cleanupCfg.intervalMinutes}
+                    onChange={(e) =>
+                      updateScreenshotCleanupConfig({
+                        intervalMinutes: Number.parseInt(e.target.value, 10) || 30,
+                      })
+                    }
+                    className="w-full h-8.5 px-2.5 rounded-lg bg-[#0b0e15] border border-[#242e40] text-xs text-[#ebe7dc]"
+                  >
+                    <option value={5}>Every 5 minutes</option>
+                    <option value={15}>Every 15 minutes</option>
+                    <option value={30}>Every 30 minutes</option>
+                    <option value={60}>Every 1 hour</option>
+                    <option value={180}>Every 3 hours</option>
+                    <option value={1440}>Every 24 hours</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="block text-[10.5px] text-[#8e98aa]">Keep Newest Screenshots</span>
+                  <select
+                    value={cleanupCfg.keepLatestCount}
+                    onChange={(e) =>
+                      updateScreenshotCleanupConfig({
+                        keepLatestCount: Number.parseInt(e.target.value, 10) || 0,
+                      })
+                    }
+                    className="w-full h-8.5 px-2.5 rounded-lg bg-[#0b0e15] border border-[#242e40] text-xs text-[#ebe7dc]"
+                  >
+                    <option value={0}>Keep none (dump all)</option>
+                    <option value={1}>Keep latest 1</option>
+                    <option value={3}>Keep latest 3</option>
+                    <option value={5}>Keep latest 5</option>
+                    <option value={10}>Keep latest 10</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="block text-[10.5px] text-[#8e98aa]">Target Files</span>
+                  <select
+                    value={cleanupCfg.scope}
+                    onChange={(e) =>
+                      updateScreenshotCleanupConfig({
+                        scope: e.target.value as ScreenshotCleanupScope,
+                      })
+                    }
+                    className="w-full h-8.5 px-2.5 rounded-lg bg-[#0b0e15] border border-[#242e40] text-xs text-[#ebe7dc]"
+                  >
+                    <option value="all">All EFT Screenshots</option>
+                    <option value="raid_pins_only">Raid Pin Screenshots Only</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="block text-[10.5px] text-[#8e98aa]">Removal Action</span>
+                  <select
+                    value={cleanupCfg.action}
+                    onChange={(e) =>
+                      updateScreenshotCleanupConfig({
+                        action: e.target.value as ScreenshotCleanupAction,
+                      })
+                    }
+                    className="w-full h-8.5 px-2.5 rounded-lg bg-[#0b0e15] border border-[#242e40] text-xs text-[#ebe7dc]"
+                  >
+                    <option value="trash">Move to Recycle Bin (Safe)</option>
+                    <option value="delete">Delete Permanently</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between flex-wrap gap-2 pt-0.5">
+                <span className="text-[11px] text-[#7c869a]">
+                  {screenshotCleanupStats?.lastCleanupAt
+                    ? `Last cleaned ${new Date(screenshotCleanupStats.lastCleanupAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} (${screenshotCleanupStats.lastDeletedCount} removed)`
+                    : 'Only touches EFT-named screenshots — personal images are ignored.'}
+                </span>
+                <button
+                  type="button"
+                  disabled={
+                    cleaningScreenshots ||
+                    !watcherStatus?.exists ||
+                    (screenshotCleanupStats?.eligibleCount ?? 0) === 0
+                  }
+                  onClick={async () => {
+                    setCleaningScreenshots(true);
+                    try {
+                      await runScreenshotCleanupNow();
+                    } finally {
+                      setCleaningScreenshots(false);
+                    }
+                  }}
+                  className="h-8 px-3 rounded-lg bg-[#161c28] hover:bg-[#1f2838] border border-[#283347] text-xs font-semibold text-[#ebe7dc] flex items-center gap-1.5 disabled:opacity-45 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-[#e5a95c]" />
+                  <span>
+                    {cleaningScreenshots
+                      ? 'Cleaning...'
+                      : `Clean Now${screenshotCleanupStats && screenshotCleanupStats.eligibleCount > 0 ? ` (${screenshotCleanupStats.eligibleCount})` : ''}`}
+                  </span>
+                </button>
               </div>
             </div>
           </div>

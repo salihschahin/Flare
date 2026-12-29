@@ -24,6 +24,11 @@ import {
 import { matchStoryChapterName } from '../src/data/storyChapters';
 import { normalizePersistedState } from '../src/utils/profileState';
 import {
+  formatBytes,
+  isEftScreenshotFilename,
+  selectScreenshotsForCleanup,
+} from '../src/utils/screenshotCleanup';
+import {
   classifyTraderTaskRowRgb,
   detectHorizontalTextBands,
   extractPartNumber,
@@ -1858,4 +1863,105 @@ test('normalizePersistedState preserves storyChapters and operationalTasks while
   assert.equal(reg.operationalTasks?.[0].traderName, 'Prapor');
   assert.equal(reg.operationalTasks?.[1].expiresAt, null);
   assert.equal(reg.operationalTasks?.[1].status, 'completed');
+
+  // Verify screenshotCleanup clamping & defaults
+  const clamped = normalizePersistedState({
+    screenshotCleanup: {
+      enabled: true,
+      intervalMinutes: 99999,
+      keepLatestCount: -5,
+      scope: 'raid_pins_only',
+      action: 'delete',
+    },
+  });
+  assert.equal(clamped.screenshotCleanup.enabled, true);
+  assert.equal(clamped.screenshotCleanup.intervalMinutes, 10080);
+  assert.equal(clamped.screenshotCleanup.keepLatestCount, 0);
+  assert.equal(clamped.screenshotCleanup.scope, 'raid_pins_only');
+  assert.equal(clamped.screenshotCleanup.action, 'delete');
+});
+
+test('screenshotCleanup strictly filters EFT filenames, protects keepLatestCount and grace window, and honors scope', () => {
+  assert.equal(isEftScreenshotFilename('2026-12-29[03-07] (0).png'), true);
+  assert.equal(
+    isEftScreenshotFilename('2026-12-28[22-10]_-123.4, 5.2, 88.1_0, 0, 0, 1 (0).png'),
+    true
+  );
+  assert.equal(isEftScreenshotFilename('vacation-photo.png'), false);
+  assert.equal(isEftScreenshotFilename('Screenshot 2026-12-29.png'), false);
+  assert.equal(isEftScreenshotFilename('2026-12-29[03-07] (0).txt'), false);
+
+  const now = 1_750_000_000_000;
+  const MIN = 60_000;
+  const candidates = [
+    {
+      filename: '2026-12-29[03-10] (0).png',
+      fullPath: 'C:/shots/newest-fresh.png',
+      mtimeMs: now - 2_000, // 2s old (mid-write guard)
+      sizeBytes: 1_000_000,
+    },
+    {
+      filename: '2026-12-29[03-05]_-10.0, 2.0, 40.0_0, 0, 0, 1 (0).png',
+      fullPath: 'C:/shots/pin-recent.png',
+      mtimeMs: now - 10 * MIN,
+      sizeBytes: 2_000_000,
+    },
+    {
+      filename: '2026-12-29[02-30] (0).png',
+      fullPath: 'C:/shots/stash-old.png',
+      mtimeMs: now - 40 * MIN,
+      sizeBytes: 3_000_000,
+    },
+    {
+      filename: '2026-12-29[02-00]_-12.0, 2.0, 44.0_0, 0, 0, 1 (0).png',
+      fullPath: 'C:/shots/pin-old.png',
+      mtimeMs: now - 70 * MIN,
+      sizeBytes: 4_000_000,
+    },
+    {
+      filename: 'personal-keep.png',
+      fullPath: 'C:/shots/personal-keep.png',
+      mtimeMs: now - 500 * MIN,
+      sizeBytes: 5_000_000,
+    },
+  ];
+
+  // Auto sweep: 30m interval, keep newest 1, all EFT screenshots -> should select stash-old & pin-old (skipping personal-keep, newest-fresh, and 10m-old pin-recent)
+  const autoAll = selectScreenshotsForCleanup(
+    candidates,
+    { enabled: true, intervalMinutes: 30, keepLatestCount: 1, scope: 'all', action: 'trash' },
+    now,
+    { ignoreAge: false }
+  );
+  assert.deepEqual(
+    autoAll.map((c) => c.filename),
+    ['2026-12-29[02-30] (0).png', '2026-12-29[02-00]_-12.0, 2.0, 44.0_0, 0, 0, 1 (0).png']
+  );
+
+  // Auto sweep: raid_pins_only, keep newest 1 -> pin-recent is kept, pin-old is selected
+  const autoPins = selectScreenshotsForCleanup(
+    candidates,
+    { enabled: true, intervalMinutes: 30, keepLatestCount: 1, scope: 'raid_pins_only', action: 'trash' },
+    now,
+    { ignoreAge: false }
+  );
+  assert.deepEqual(
+    autoPins.map((c) => c.filename),
+    ['2026-12-29[02-00]_-12.0, 2.0, 44.0_0, 0, 0, 1 (0).png']
+  );
+
+  // Manual Clean Now (ignoreAge: true, keepLatestCount: 0): selects all EFT screenshots >= 5s old (still protects 2s-old mid-write file and personal-keep.png)
+  const manualAll = selectScreenshotsForCleanup(
+    candidates,
+    { enabled: false, intervalMinutes: 30, keepLatestCount: 0, scope: 'all', action: 'delete' },
+    now,
+    { ignoreAge: true }
+  );
+  assert.equal(manualAll.length, 3);
+  assert.ok(!manualAll.some((c) => c.filename === 'personal-keep.png'));
+  assert.ok(!manualAll.some((c) => c.filename === '2026-12-29[03-10] (0).png'));
+
+  assert.equal(formatBytes(0), '0 B');
+  assert.equal(formatBytes(1536), '1.5 KB');
+  assert.equal(formatBytes(5 * 1024 * 1024), '5.0 MB');
 });

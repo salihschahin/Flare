@@ -1,9 +1,11 @@
 import {
   createDefaultPersistedState,
   createDefaultProfile,
+  createDefaultScreenshotCleanupConfig,
   type OperationalTaskEntry,
   type PersistedAppState,
   type PlayerProfile,
+  type ScreenshotCleanupConfig,
   type StashGridRegion,
   type StoryChapterProgress,
   type StoryObjectiveProgress,
@@ -168,6 +170,25 @@ export function normalizeStashGrid(raw: unknown): StashGridRegion | null {
   };
 }
 
+export function normalizeScreenshotCleanupConfig(raw: unknown): ScreenshotCleanupConfig {
+  const def = createDefaultScreenshotCleanupConfig();
+  if (!raw || typeof raw !== 'object') return def;
+  const r = raw as Record<string, unknown>;
+  return {
+    enabled: Boolean(r.enabled),
+    intervalMinutes:
+      typeof r.intervalMinutes === 'number' && Number.isFinite(r.intervalMinutes)
+        ? Math.max(1, Math.min(10080, Math.round(r.intervalMinutes)))
+        : def.intervalMinutes,
+    keepLatestCount:
+      typeof r.keepLatestCount === 'number' && Number.isFinite(r.keepLatestCount)
+        ? Math.max(0, Math.min(100, Math.round(r.keepLatestCount)))
+        : def.keepLatestCount,
+    scope: r.scope === 'raid_pins_only' ? 'raid_pins_only' : 'all',
+    action: r.action === 'delete' ? 'delete' : 'trash',
+  };
+}
+
 export function normalizePersistedState(raw: unknown): PersistedAppState {
   if (!raw || typeof raw !== 'object') return createDefaultPersistedState();
   const r = raw as Record<string, unknown>;
@@ -182,6 +203,7 @@ export function normalizePersistedState(raw: unknown): PersistedAppState {
     customLogsDir:
       typeof r.customLogsDir === 'string' && r.customLogsDir.trim() ? r.customLogsDir.trim() : null,
     stashGridCalibration: normalizeStashGrid(r.stashGridCalibration),
+    screenshotCleanup: normalizeScreenshotCleanupConfig(r.screenshotCleanup),
     profiles: {
       regular: normalizeProfile(profiles.regular),
       pve: normalizeProfile(profiles.pve),

@@ -413,12 +413,42 @@ export interface StashGridRegion {
   rows: number;
 }
 
+export type ScreenshotCleanupScope = 'all' | 'raid_pins_only';
+export type ScreenshotCleanupAction = 'trash' | 'delete';
+
+export interface ScreenshotCleanupConfig {
+  enabled: boolean;
+  intervalMinutes: number;
+  keepLatestCount: number;
+  scope: ScreenshotCleanupScope;
+  action: ScreenshotCleanupAction;
+}
+
+export interface ScreenshotFolderStats {
+  fileCount: number;
+  totalBytes: number;
+  eligibleCount: number;
+  lastCleanupAt: number | null;
+  lastDeletedCount: number;
+  lastFreedBytes: number;
+}
+
+export interface ScreenshotCleanupResult {
+  ok: boolean;
+  deletedCount: number;
+  freedBytes: number;
+  skippedCount: number;
+  errors: string[];
+  ranAt: number;
+}
+
 export interface PersistedAppState {
   version: 1;
   activeGameMode: GameMode;
   customScreenshotsDir: string | null;
   customLogsDir: string | null;
   stashGridCalibration: StashGridRegion | null;
+  screenshotCleanup: ScreenshotCleanupConfig;
   profiles: Record<GameMode, PlayerProfile>;
 }
 
@@ -563,6 +593,16 @@ export function createDefaultProfile(): PlayerProfile {
   };
 }
 
+export function createDefaultScreenshotCleanupConfig(): ScreenshotCleanupConfig {
+  return {
+    enabled: false,
+    intervalMinutes: 30,
+    keepLatestCount: 3,
+    scope: 'all',
+    action: 'trash',
+  };
+}
+
 export function createDefaultPersistedState(): PersistedAppState {
   return {
     version: 1,
@@ -570,6 +610,7 @@ export function createDefaultPersistedState(): PersistedAppState {
     customScreenshotsDir: null,
     customLogsDir: null,
     stashGridCalibration: null,
+    screenshotCleanup: createDefaultScreenshotCleanupConfig(),
     profiles: {
       regular: createDefaultProfile(),
       pve: createDefaultProfile(),

@@ -17,7 +17,7 @@ import {
   loadPersistedState,
   savePersistedState,
 } from './storageService';
-import type { GameMode, PersistedAppState } from '../src/types/tarkov';
+import type { GameMode, PersistedAppState, ScreenshotCleanupConfig } from '../src/types/tarkov';
 
 const isSmokeTest = process.argv.includes('--smoke-test');
 const isOcrSmokeTest = process.argv.includes('--ocr-smoke-test');
@@ -199,6 +199,15 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
+function syncScreenshotCleanup(config: ScreenshotCleanupConfig | undefined): void {
+  if (!screenshotWatcher || !config) return;
+  screenshotWatcher.configureCleanup(config, (result) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('screenshots:cleanupCompleted', result);
+    }
+  });
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle('data:getBundle', async (_event, gameMode: GameMode, forceRefresh = false) => {
     const safeMode: GameMode = gameMode === 'pve' ? 'pve' : 'regular';
@@ -216,6 +225,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('storage:saveState', async (_event, state: PersistedAppState) => {
     await savePersistedState(state);
+    syncScreenshotCleanup(state?.screenshotCleanup);
     return true;
   });
 
@@ -227,6 +237,7 @@ function registerIpcHandlers(): void {
     const res = await importProfileBackup(mainWindow);
     if (res.ok && res.state) {
       screenshotWatcher?.start(res.state.customScreenshotsDir);
+      syncScreenshotCleanup(res.state.screenshotCleanup);
       logWatcher?.start(res.state.customLogsDir).catch(() => {});
     }
     return res;
@@ -265,6 +276,32 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('screenshots:readImageDataUrl', async (_event, filePath: string) => {
     return (await screenshotWatcher?.readScreenshotAsDataUrl(filePath)) ?? null;
+  });
+
+  ipcMain.handle('screenshots:getCleanupStats', async () => {
+    return (
+      (await screenshotWatcher?.getFolderStats()) ?? {
+        fileCount: 0,
+        totalBytes: 0,
+        eligibleCount: 0,
+        lastCleanupAt: null,
+        lastDeletedCount: 0,
+        lastFreedBytes: 0,
+      }
+    );
+  });
+
+  ipcMain.handle('screenshots:runCleanupNow', async () => {
+    return (
+      (await screenshotWatcher?.runCleanup(undefined, { ignoreAge: true })) ?? {
+        ok: false,
+        deletedCount: 0,
+        freedBytes: 0,
+        skippedCount: 0,
+        errors: ['Screenshot watcher unavailable'],
+        ranAt: Date.now(),
+      }
+    );
   });
 
   ipcMain.handle('game:getLiveState', async () => {
@@ -443,6 +480,7 @@ app.whenReady().then(async () => {
     }
   );
   screenshotWatcher.start(initialState.customScreenshotsDir);
+  syncScreenshotCleanup(initialState.screenshotCleanup);
 
   logWatcher = new LogWatcherService(
     (liveState) => {

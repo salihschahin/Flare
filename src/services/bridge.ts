@@ -9,6 +9,8 @@ import {
   type PersistedAppState,
   type PriceUpdatePayload,
   type RawScreenshotFile,
+  type ScreenshotCleanupResult,
+  type ScreenshotFolderStats,
   type TaskHistorySyncResult,
   type WatcherStatus,
 } from '../types/tarkov';
@@ -37,6 +39,9 @@ interface TarkovBridgeContract {
   onRawScreenshotDetected: (callback: (file: RawScreenshotFile) => void) => () => void;
   listRecentScreenshotFiles: (limit?: number) => Promise<RawScreenshotFile[]>;
   readScreenshotAsDataUrl: (filePath: string) => Promise<string | null>;
+  getScreenshotCleanupStats: () => Promise<ScreenshotFolderStats>;
+  runScreenshotCleanupNow: () => Promise<ScreenshotCleanupResult>;
+  onScreenshotCleanupCompleted: (callback: (result: ScreenshotCleanupResult) => void) => () => void;
   getLiveGameState: () => Promise<LiveGameState>;
   getLogWatcherStatus: () => Promise<LogWatcherStatus>;
   chooseLogsFolder: () => Promise<{ status: LogWatcherStatus; changed: boolean }>;
@@ -148,6 +153,23 @@ const browserFallback: TarkovBridgeContract = {
   onRawScreenshotDetected: () => () => {},
   listRecentScreenshotFiles: async () => [],
   readScreenshotAsDataUrl: async () => null,
+  getScreenshotCleanupStats: async () => ({
+    fileCount: 0,
+    totalBytes: 0,
+    eligibleCount: 0,
+    lastCleanupAt: null,
+    lastDeletedCount: 0,
+    lastFreedBytes: 0,
+  }),
+  runScreenshotCleanupNow: async () => ({
+    ok: false,
+    deletedCount: 0,
+    freedBytes: 0,
+    skippedCount: 0,
+    errors: ['Desktop app required for screenshot cleanup'],
+    ranAt: Date.now(),
+  }),
+  onScreenshotCleanupCompleted: () => () => {},
   getLiveGameState: async () => ({
     gameRunning: false,
     phase: 'offline',

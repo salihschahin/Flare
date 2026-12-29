@@ -9,6 +9,8 @@ import type {
   PersistedAppState,
   PriceUpdatePayload,
   RawScreenshotFile,
+  ScreenshotCleanupResult,
+  ScreenshotFolderStats,
   TaskHistorySyncResult,
   WatcherStatus,
 } from '../src/types/tarkov';
@@ -54,6 +56,18 @@ const api = {
     ipcRenderer.invoke('screenshots:listRecentFiles', limit),
   readScreenshotAsDataUrl: (filePath: string): Promise<string | null> =>
     ipcRenderer.invoke('screenshots:readImageDataUrl', filePath),
+  getScreenshotCleanupStats: (): Promise<ScreenshotFolderStats> =>
+    ipcRenderer.invoke('screenshots:getCleanupStats'),
+  runScreenshotCleanupNow: (): Promise<ScreenshotCleanupResult> =>
+    ipcRenderer.invoke('screenshots:runCleanupNow'),
+  onScreenshotCleanupCompleted: (
+    callback: (result: ScreenshotCleanupResult) => void
+  ): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, result: ScreenshotCleanupResult) =>
+      callback(result);
+    ipcRenderer.on('screenshots:cleanupCompleted', handler);
+    return () => ipcRenderer.removeListener('screenshots:cleanupCompleted', handler);
+  },
   getLiveGameState: (): Promise<LiveGameState> => ipcRenderer.invoke('game:getLiveState'),
   getLogWatcherStatus: (): Promise<LogWatcherStatus> =>
     ipcRenderer.invoke('game:getLogWatcherStatus'),

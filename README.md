@@ -74,7 +74,7 @@ Tracks your full quest progression across **Side Quests**, **Story Chapters**, *
 - **Trader vs. Flea**: Real-time net profit comparison with exact Flea Market fee calculation (including **Intelligence Center 3** `-30%` and **Hideout Management** discounts) and optimal listing price suggestions.
 - **Keep or Sell?**: Instantly see whether an item is needed Found-in-Raid for upcoming quests or Hideout upgrades.
 - **Crafts, Barters & Loot Tiers**: Sortable Hideout Crafts (`₽` & `₽/hr`), Trader Barters, and `₽/slot` Loot Tier List.
-- **Hideout & Settings**: Station level tracker, trader loyalty levels, custom Logs/Screenshots folder pickers, and JSON backup import/export.
+- **Hideout & Settings**: Station level tracker, trader loyalty levels, custom Logs/Screenshots folder pickers, configurable **Auto Screenshot Cleanup** (interval-based dumping with Recycle Bin or permanent delete), and JSON backup import/export.
 
 ---
 
